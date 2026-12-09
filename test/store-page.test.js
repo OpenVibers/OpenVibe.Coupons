@@ -113,6 +113,11 @@ function bestCardCode(html) {
         assert.match(page.text, /No reports yet/);
         assert.doesNotMatch(page.text, /Validity unknown/, 'no report is not an unknown verdict');
         assert.doesNotMatch(page.text, /No reports in the last 30 days/, 'never reported is not "none lately"');
+        // UI note #57 (12-08): an unreported code is not called the best; it is the one to try first.
+        assert.match(page.text, /<h2 class="cpn-best-label" id="cpn-best-h">Try this one first<\/h2>/);
+        assert.doesNotMatch(page.text, /Best code right now/);
+        await report(t, (await t.ctx.store.db.prepare('SELECT id FROM coupons WHERE code = ?').get('QUIET10')).id, 'worked', 1);
+        assert.match((await t.get('/m/' + shop.slug)).text, /<h2 class="cpn-best-label" id="cpn-best-h">Best code right now<\/h2>/, 'once reported on, it is the best code');
     });
 
     await check('the best code says when it last worked ("3 days ago")', async () => {

@@ -171,10 +171,12 @@ function bestCard(v, { now, windowDays, csrf, back, shop = '' }) {
     const ex = expiryOf(v);
     const limits = restrictionText(v.restrictions);
     const codeId = v.id;
+    // "Best code right now" only once people have reported on it (UI note #57, 12-08: the first code said it with "No
+    // reports yet" and "Expiry unknown" under it); until then it is the one to try first.
     // "Remind me" for the moment the code ends (plan L48 R3): only when the end is known and still ahead.
     const remind = remindLink(v, { now, shop });
     return h`<section class="cpn-best-card" id="cpn-best-card" aria-labelledby="cpn-best-h">
-<h2 class="cpn-best-label" id="cpn-best-h">Best code right now</h2>
+<h2 class="cpn-best-label" id="cpn-best-h">${lr.ever ? 'Best code right now' : 'Try this one first'}</h2>
 <p class="cpn-best-head"><strong class="cpn-off">${headline(v)}</strong> <a class="cpn-best-title" href="/c/${v.id}">${v.title}</a></p>
 <div class="cpn-codebox"><code class="cpn-codetext" id="${codeId}">${v.code}</code>${k(copyButton(codeId))}</div>
 <p class="cpn-status-line">${statusText(v)}${lw ? h` · ${lw}` : ''}</p>
