@@ -368,7 +368,7 @@ function submitForm({ values = {}, errs = [], csrf, viewer, merchantName = null 
     return h`<h1>Submit a code</h1>
 <p class="lede">It will be listed as “validity unknown” until people report whether it works. Codes for a shop we do not list yet wait until staff add the shop.</p>
 ${errors(errs)}
-<form method="post" action="/submit" class="form">${hidden(csrf)}
+<form method="post" action="/submit" class="form cpn-submit">${hidden(csrf)}
 <fieldset><legend>The shop</legend>
 ${merchantName ? h`<p>Shop: <strong>${merchantName}</strong></p><input type="hidden" name="merchant" value="${v('merchant')}">` : h`<label>Shop website (address or domain) <input name="url" required maxlength="2048" value="${v('url')}" placeholder="https://www.example-shop.com/"></label>`}
 </fieldset>
@@ -380,18 +380,18 @@ ${merchantName ? h`<p>Shop: <strong>${merchantName}</strong></p><input type="hid
 </fieldset>
 <fieldset><legend>Expiry</legend>
 <label>Expires on (leave empty if unknown) <input name="expires" type="date" value="${v('expires')}"></label>
-<label><input type="checkbox" name="expiry_basis" value="evidence"${values.expiry_basis === 'evidence' ? raw(' checked') : ''}> The linked page states this expiry</label>
+<label class="cpn-check"><input type="checkbox" name="expiry_basis" value="evidence"${values.expiry_basis === 'evidence' ? raw(' checked') : ''}> The linked page states this expiry</label>
 </fieldset>
 <fieldset><legend>Restrictions (only what is stated)</legend>
-<label>Minimum spend <input name="min_spend_amount" inputmode="decimal" maxlength="12" value="${v('min_spend_amount')}" placeholder="50.00"></label>
-<label>Currency <input name="min_spend_currency" maxlength="3" value="${v('min_spend_currency')}" placeholder="USD"></label>
+<div class="cpn-pair"><label>Minimum spend <input name="min_spend_amount" inputmode="decimal" maxlength="12" value="${v('min_spend_amount')}" placeholder="50.00"></label>
+<label>Currency <input name="min_spend_currency" maxlength="3" value="${v('min_spend_currency')}" placeholder="USD"></label></div>
 <label>Only for categories (comma-separated) <input name="categories" maxlength="400" value="${v('categories')}"></label>
-<label><input type="checkbox" name="new_customers_only" value="1"${values.new_customers_only ? raw(' checked') : ''}> New customers only</label>
+<label class="cpn-check"><input type="checkbox" name="new_customers_only" value="1"${values.new_customers_only ? raw(' checked') : ''}> New customers only</label>
 <label>Only in regions (ISO codes, comma-separated) <input name="regions" maxlength="200" value="${v('regions')}" placeholder="US, CA"></label>
 <label>Other conditions <input name="restriction_other" maxlength="300" value="${v('restriction_other')}"></label>
 <label>How to apply it (optional) <input name="hint" maxlength="300" value="${v('hint')}" placeholder="Enter it in the Promo code box at checkout"></label>
 </fieldset>
-<button type="submit">Submit</button>
+<button type="submit" class="ovk-btn ovk-btn--primary">Submit the code</button>
 </form>`;
 }
 

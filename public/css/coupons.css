@@ -258,3 +258,16 @@ main:has(.cpn-shop-title) .ovk-sub { white-space: normal; }
 .cp-fold-block .cp-sec > .cp-head > h2 { display: none; }
 /* Design rule 201 (the owner, 11-14): a page starts within 12 px of the bar, 8 px on a phone. */
 @media (max-width: 640px) { .page { padding-top: 8px; } }
+
+/* The submit form (UI note #64, 12-08: tiny native-width inputs beside their labels on ragged left edges, the details
+   box starting mid-row, the shop address cut off): each label above its own full-width field, one left edge; checkbox
+   lines as a box and its words; minimum spend and currency side by side. */
+.cpn-submit { max-width: 680px; }
+.cpn-submit fieldset { display: grid; gap: 12px; padding: 12px 14px 14px; }
+.cpn-submit label { display: grid; gap: 4px; margin: 0; font-weight: 600; font-size: .92rem; }
+.cpn-submit label > :is(input:not([type=checkbox]), textarea, select) { width: 100%; box-sizing: border-box; min-height: 40px; padding: 8px 10px; font: inherit; font-weight: 400; border-radius: 8px; border: 1px solid var(--border, #1f2d47); background: var(--bg-input, var(--bg-primary, transparent)); color: inherit; }
+.cpn-submit label > textarea { min-height: 84px; resize: vertical; }
+.cpn-submit label.cpn-check { display: flex; align-items: center; gap: 8px; font-weight: 500; }
+.cpn-submit label.cpn-check input { width: 18px; height: 18px; margin: 0; flex: none; }
+.cpn-submit .cpn-pair { display: grid; gap: 12px; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); }
+.cpn-submit > button { margin-top: 4px; min-height: 44px; }
