@@ -271,3 +271,10 @@ main:has(.cpn-shop-title) .ovk-sub { white-space: normal; }
 .cpn-submit label.cpn-check input { width: 18px; height: 18px; margin: 0; flex: none; }
 .cpn-submit .cpn-pair { display: grid; gap: 12px; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); }
 .cpn-submit > button { margin-top: 4px; min-height: 44px; }
+
+/* A finger's targets on a code's card (12-09, UI note #375: the Details row measured 298 x 35 px and It worked 94 x 40;
+   both repeat on every code of a shop). */
+@media (pointer: coarse) {
+    .cpn-more > summary { min-height: 44px; line-height: 32px; padding: 6px 0; box-sizing: border-box; }  /* a list item still: its ▶ stays */
+    .cpn-vote { min-height: 44px; }
+}
