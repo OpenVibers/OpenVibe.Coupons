@@ -121,6 +121,10 @@ const { boot, check, done } = require('./helpers/boot');
         assert.match((await t.get('/sitemap.xml')).text, /sitemaps\/coupons\.xml[\s\S]*sitemaps\/merchants\.xml|sitemaps\/merchants\.xml[\s\S]*sitemaps\/coupons\.xml/);
         assert.match((await t.get('/sitemaps/coupons.xml')).text, new RegExp(`https://openvibe\\.coupons/c/${codeId}`));
         assert.match((await t.get('/sitemaps/merchants.xml')).text, new RegExp(`https://openvibe\\.coupons/m/${shop.slug}`));
+        // 12-15: the site's own pages have their sitemap too, the home first.
+        assert.match((await t.get('/sitemap.xml')).text, /sitemaps\/pages\.xml/);
+        const own = (await t.get('/sitemaps/pages.xml')).text;
+        for (const p of ['/', '/companion', '/about', '/updates']) assert.ok(own.includes(`<loc>https://openvibe.coupons${p}</loc>`), p);
         const couponMap = (await t.get('/sitemaps/coupons.xml')).text;
         const merchantMap = (await t.get('/sitemaps/merchants.xml')).text;
         assertSitemapLastmods(couponMap);

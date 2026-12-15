@@ -122,9 +122,16 @@ function createDiscoveryRoutes({ config, store, merchants, coupons, publication 
         const merchants = merchantEntries(entries).filter((e) => e.decision.indexable);
         const newest = (rows, time) => rows.length ? new Date(Math.max(...rows.map(time))).toISOString() : undefined;
         xml(res, seo.sitemapIndex([
+            { loc: abs('/sitemaps/pages.xml'), lastmod: newest(coupons, (e) => e.c.updated_at) },
             { loc: abs('/sitemaps/merchants.xml'), lastmod: newest(merchants, (e) => e.lastmod) },
             { loc: abs('/sitemaps/coupons.xml'), lastmod: newest(coupons, (e) => e.c.updated_at) },
         ]));
+    });
+
+    // The site's own pages (12-15, the owner: "anything not offered to search engines is offered": the home itself,
+    // the companion, About and Updates were in no sitemap; only shops and codes were).
+    router.get('/sitemaps/pages.xml', (_req, res) => {
+        xml(res, sharedSeo.sitemapXml(['/', '/companion', '/about', '/updates'].map((p) => ({ loc: abs(p) }))));
     });
 
     router.get('/sitemaps/coupons.xml', async (_req, res) => {
