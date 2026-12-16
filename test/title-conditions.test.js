@@ -14,6 +14,15 @@ assert.deepStrictEqual(titleConditions('15% off sitewide'), [], 'a plain discoun
 assert.deepStrictEqual(titleConditions('Trade-in program guide'), [], 'a trade-in mention is not a condition without "with"');
 assert.deepStrictEqual(titleConditions(''), []);
 
+// The description too, and minimum spends (UI note #1427: Macy's app code and Musician's Friend's $199 minimum said none).
+const macysTitle = "Macy's In-App Promo Code: Extra $20 off $100 + free shipping w/ $39";
+const macysDetails = "Today only, you can download the Macy's app and enter promo code \"APPFINDS\" to get an extra $20 off a $100 purchase. Some exclusions may apply. Star Rewards members will receive free shipping on orders over $39 (it's free to join).";
+assert.deepStrictEqual(titleConditions(macysTitle, [], macysDetails), ['In the app only (from the title)', 'Minimum spend $100 (from the title)', 'Exclusions apply (from its details)']);
+assert.deepStrictEqual(titleConditions("Musician's Friend Holiday Coupon Deals: 15% off $199+ + free shipping"), ['Minimum spend $199 (from the title)']);
+assert.deepStrictEqual(titleConditions('$10 off', [], 'Free shipping on orders over $39.'), [], 'a shipping amount is not the minimum');
+assert.deepStrictEqual(titleConditions('$20 off $100', [{ kind: 'min_spend', amount: '$100' }]), [], 'never a minimum the restrictions already state');
+assert.deepStrictEqual(titleConditions('Save on orders of $75 or more'), ['Minimum spend $75 (from the title)']);
+
 // Both renderers list them: the store card's limits line and the deal page's list.
 const store = require('../server/render/store');
 const pages = require('../server/render/pages');
