@@ -278,3 +278,9 @@ main:has(.cpn-shop-title) .ovk-sub { white-space: normal; }
     .cpn-more > summary { min-height: 44px; line-height: 32px; padding: 6px 0; box-sizing: border-box; }  /* a list item still: its ▶ stays */
     .cpn-vote { min-height: 44px; }
 }
+
+
+@media (pointer: coarse) {
+  .cpn-submit label > :is(input:not([type=checkbox]), textarea, select) { min-height: 44px; }
+  .cpn-submit label.cpn-check { min-height: 44px; }
+}

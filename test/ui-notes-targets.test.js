@@ -1,0 +1,10 @@
+'use strict';
+const assert = require('assert');
+const fs = require('fs');
+const path = require('path');
+const css = fs.readFileSync(path.join(__dirname, '..', 'public', 'css', 'coupons.css'), 'utf8');
+const home = fs.readFileSync(path.join(__dirname, '..', 'server', 'render', 'home.js'), 'utf8');
+assert.match(css, /\.cpn-submit label > :is\(input:not\(\[type=checkbox\]\), textarea, select\) \{ min-height: 44px; \}/, 'submit fields are 44 px on touch');
+assert.match(css, /\.cpn-submit label\.cpn-check \{ min-height: 44px; \}/, 'checkbox rows are 44 px on touch');
+assert.ok(home.includes("label: 'Coupon feed (RSS)'"), 'the feed is labelled as a coupon feed');
+console.log('ui-notes-targets: Coupons submit targets and feed label: passed');
