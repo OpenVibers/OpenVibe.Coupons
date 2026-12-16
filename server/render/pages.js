@@ -11,6 +11,7 @@
 const ssr = require('openvibe-publishing/ssr');
 const kit = require('openvibe-shared/kit');
 const { remindLink } = require('./remind');
+const { titleConditions } = require('./title-conditions');
 
 const { html: h, raw } = ssr;
 const k = (markup) => raw(String(markup));   // a kit builder's markup (already escaped) inside an h`` template
@@ -79,9 +80,10 @@ function confidenceText(v) {
     return h`Confidence ${Math.round(v.confidence * 100)}% from ${v.reports.worked} “worked” and ${v.reports.failed} “didn't work” report${v.reports.worked + v.reports.failed === 1 ? '' : 's'} in the last ${v.reports.window_days} days (<a href="/about#confidence">how this is computed</a>)`;
 }
 
-function restrictionsList(list) {
-    if (!list.length) return h`<p class="unknown">No restrictions stated. That does not mean there are none.</p>`;
-    return h`<ul class="restrictions">${list.map((r) => {
+function restrictionsList(list, title = '') {
+    const fromTitle = titleConditions(title, list);
+    if (!list.length && !fromTitle.length) return h`<p class="unknown">No restrictions stated. That does not mean there are none.</p>`;
+    return h`<ul class="restrictions">${fromTitle.map((x) => h`<li>${x}</li>`)}${list.map((r) => {
         if (r.kind === 'min_spend') return h`<li>Minimum spend ${r.amount}</li>`;
         if (r.kind === 'category') return h`<li>Category: ${r.value}</li>`;
         if (r.kind === 'new_customers_only') return h`<li>New customers only</li>`;
@@ -216,7 +218,7 @@ ${v.description ? h`<p>${v.description}</p>` : ''}
 <p class="meta">${confidenceText(v)}</p>
 ${v.reports.last_report_at ? h`<p class="meta">Last report ${v.reports.last_report_at.slice(0, 10)} around ${v.reports.last_report_at.slice(11, 13)}:00 UTC</p>` : ''}
 <p class="meta">${expiryText(v.expiry)}</p>
-${restrictionsList(v.restrictions)}
+${restrictionsList(v.restrictions, v.title)}
 ${v.hints.length ? h`<ul class="hints">${v.hints.map((x) => h`<li>How to apply: ${x.text}</li>`)}</ul>` : ''}
 ${evidenceList(v.evidence)}
 ${v.attribution ? h`<p class="meta">Code via <a href="${v.attribution.url}" rel="nofollow noopener">${v.attribution.text}</a></p>` : ''}
@@ -521,4 +523,4 @@ function message({ heading, text, action }) {
 
 module.exports = {
     shopTab, isProductDeal, headline, moneyOf, symbolOf, currencyOf, home, shopsSection, merchantTrend, couponPage, couponCard, about, submitForm, submitted, connect, companion, COMPANION_RELEASE, watching, watchingGate, staff, message, STATUS_LABEL, statusLabel, SITE_SUMMARY,
-    regionName, BASIS_LABEL };
+    regionName, BASIS_LABEL, restrictionsList };

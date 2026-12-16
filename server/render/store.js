@@ -24,6 +24,7 @@ const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&':
 
 const { isProductDeal, headline, shopTab, merchantTrend, couponCard, regionName, BASIS_LABEL } = require('./pages');
 const { remindLink, remindIcon } = require('./remind');
+const { titleConditions } = require('./title-conditions');
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 /** Below this many reports a code's rate is not shown at all: the page says only that validity is unknown. */
@@ -100,15 +101,16 @@ function expiryOf(v) {
     };
 }
 
-/** The stated restrictions as words (none stated is none stated, never "no restrictions"). */
-function restrictionText(list) {
+/** The stated restrictions as words (none stated is none stated, never "no restrictions"), and the conditions the offer's
+ *  own title states that they do not (title-conditions.js, UI note #1421). */
+function restrictionText(list, title = '') {
     return (list || []).map((r) => {
         if (r.kind === 'min_spend') return `Minimum spend ${r.amount}`;
         if (r.kind === 'category') return `Category: ${r.value}`;
         if (r.kind === 'new_customers_only') return 'New customers only';
         if (r.kind === 'region') return `Region: ${regionName(r.value)}`;
         return r.value;
-    });
+    }).concat(titleConditions(title, list));
 }
 
 function recency(v) {
@@ -169,7 +171,7 @@ function bestCard(v, { now, windowDays, csrf, back, shop = '' }) {
     const lr = lastReport(v, now, windowDays);
     const lw = lastWorked(v, now);
     const ex = expiryOf(v);
-    const limits = restrictionText(v.restrictions);
+    const limits = restrictionText(v.restrictions, v.title);
     const codeId = v.id;
     // "Best code right now" only once people have reported on it (UI note #57, 12-08: the first code said it with "No
     // reports yet" and "Expiry unknown" under it); until then it is the one to try first.
@@ -193,7 +195,7 @@ function codeRow(v, { now, windowDays, csrf, back, shop = '' }) {
     const ex = expiryOf(v);
     // No report yet: the status already says so, so it is not said twice.
     const facts = [statusText(v), ...(lr.ever ? [lr.text] : []), ex ? (ex.said ? `${ex.short} · ${ex.said}` : ex.short) : 'Expiry unknown'];
-    const limits = restrictionText(v.restrictions);
+    const limits = restrictionText(v.restrictions, v.title);
     const codeId = v.id;
     // "Remind me" for the moment the code ends (plan L48 R3), with the row's other actions; only when the end is
     // known and still ahead. The row is narrow, so the link is the bell alone.
@@ -222,7 +224,7 @@ function aboutTab({ m, domains, hints, codes, price, now, windowDays }) {
         const lr = lastReport(v, now, windowDays);
         const origin = ORIGIN[v.origin] || 'submitted by a member';
         const evidence = (v.evidence || []).filter((e) => e.url);
-        const limits = restrictionText(v.restrictions);
+        const limits = restrictionText(v.restrictions, v.title);
         return h`<div class="cpn-fact">
 <h3><code>${v.code}</code> — ${v.title}</h3>
 <ul class="cpn-fact-list">
@@ -339,4 +341,4 @@ function watchLink({ m, csrf, signedIn, watching, base }) {
     return h`<p class="ovk-note"><a class="ovk-btn ovk-btn--primary" href="/auth/login?next=${encodeURIComponent(base)}">Tell me when one appears</a></p>`;
 }
 
-module.exports = { storePage, STICKY_SCRIPT, statusText, lastReport, lastWorked, expiryOf, byEvidence, workedShare, tally, MIN_REPORTS };
+module.exports = { storePage, restrictionText, STICKY_SCRIPT, statusText, lastReport, lastWorked, expiryOf, byEvidence, workedShare, tally, MIN_REPORTS };
