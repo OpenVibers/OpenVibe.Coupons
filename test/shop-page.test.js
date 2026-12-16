@@ -6,7 +6,7 @@ const pages = require('../server/render/pages');
 
 const v = (title, description = '') => ({ title, description });
 const cases = [
-    ['Mosiech 7-Piece Ceramic Nonstick Cookware Set for From $46 + free shipping', true, '$46'],
+    ['Mosiech 7-Piece Ceramic Nonstick Cookware Set for From $46 + free shipping', true, 'From $46'],   // a starting price keeps From (UI note #1479)
     ['Andusic Aroma Diffuser for $24 + free shipping w/ Prime', true, '$24'],
     ['Shoes for only $19.99', true, '$19.99'],
     ['20% off sitewide', false, '20% off'],
