@@ -121,15 +121,18 @@ const isProductDeal = (v) => PRODUCT_DEAL_RE.test(v.title || '');
 function headline(v) {
     const title = v.title || '';
     const both = `${title} ${v.description || ''}`;
-    let m = /(\d{1,2}(?:\.\d)?)\s*%\s*off/i.exec(title) || /\((\d{1,2})%\)\s*off/i.exec(both) || /(\d{1,2})%\s*off/i.exec(both);
-    if (m) return `${m[1]}% off`;
-    m = /\$\s?(\d[\d,]*(?:\.\d\d)?)\s*off/i.exec(title);
-    if (m) return `$${m[1]} off`;
+    // A rate the source qualifies keeps its qualifier (12-16, UI note #1345: Nike's "Up to 60% off + extra 25% off" was
+    // headlined "60% off", Ashford's "Up to 84% off" as "84% off").
+    const upTo = (mm) => (mm && mm[1] ? 'Up to ' : '');
+    let m = /(up to\s*)?(\d{1,2}(?:\.\d)?)\s*%\s*off/i.exec(title) || /(up to\s*)?\((\d{1,2})%\)\s*off/i.exec(both) || /(up to\s*)?(\d{1,2})%\s*off/i.exec(both);
+    if (m) return `${upTo(m)}${m[2]}% off`;
+    m = /(up to\s*)?\$\s?(\d[\d,]*(?:\.\d\d)?)\s*off/i.exec(title);
+    if (m) return `${upTo(m)}$${m[2]} off`;
     if (/free shipping/i.test(title) && !PRODUCT_DEAL_RE.test(title)) return 'Free shipping';
     m = PRODUCT_DEAL_RE.exec(title);
     if (m) return m[0].replace(/^for\s*(?:(?:from|only|just|as low as)\s+)?/i, '').replace(/\s+/g, '');
-    m = /\$\s?(\d[\d,]*(?:\.\d\d)?)\s*off/i.exec(both);
-    if (m) return `$${m[1]} off`;
+    m = /(up to\s*)?\$\s?(\d[\d,]*(?:\.\d\d)?)\s*off/i.exec(both);
+    if (m) return `${upTo(m)}$${m[2]} off`;
     return 'Code';
 }
 
