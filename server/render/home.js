@@ -111,7 +111,7 @@ ${raw(pickBlock({
     panes: [
         { id: 'cp-working', label: 'Reported working', html: section({ id: 'cp-working', domId: 'cp-working-h', title: 'Reported working', lede: `Codes people said worked when they tried them in the last ${d.windowDays} days, the most recent first.`, body: cards(d.working, d.now) }) },
         { id: 'cp-ending', label: 'Ending soon', html: section({ id: 'cp-ending', domId: 'cp-ending-h', title: 'Ending soon', lede: 'Codes whose stated end is in the next seven days, soonest first.', body: cards(d.ending, d.now) }) },
-        { id: 'cp-new', label: 'New codes', html: section({ id: 'cp-new', domId: 'cp-new-h', title: 'New codes', lede: 'The latest codes added, newest first. Copy one and paste it at the shop\'s checkout.', more: { href: '/feed.xml', label: 'Follow new codes (RSS)' }, body: cards(d.recent, d.now) }) },
+        { id: 'cp-new', label: 'New codes', html: section({ id: 'cp-new', domId: 'cp-new-h', title: 'New codes', lede: 'The latest codes added, newest first. Copy one and paste it at the shop\'s checkout.', more: { href: '/feed.xml', label: 'Coupon feed (RSS)' }, body: cards(d.recent, d.now) }) },
     ],
 }))}
 ${raw(String(shopsSection(d.merchants, d.total)))}
