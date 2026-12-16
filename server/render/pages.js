@@ -120,6 +120,19 @@ const PRODUCT_DEAL_RE = /\bfor (?:(?:from|only|just|as low as) )?\$\s?\d[\d,]*(?
 const isProductDeal = (v) => PRODUCT_DEAL_RE.test(v.title || '');
 
 /** The headline a person scans for, from the code's own title (then its description): 40% off, $16 off, Free shipping, $24. */
+/**
+ * A description as readable paragraphs (12-16, UI note #1478: WINHOLIDAY26 showed the feed's "Suggested Promotional
+ * Copy:" and one long run of sales copy): a feed's field label goes, and the text is split two sentences a paragraph.
+ */
+function descriptionParas(text) {
+    const plain = String(text || '').replace(/^\s*(?:suggested\s+)?promotional\s+copy\s*:\s*/i, '').trim();
+    if (!plain) return [];
+    const sentences = plain.split(/(?<=[.!?])\s+(?=[A-Z0-9"'“(])/);
+    const out = [];
+    for (let i = 0; i < sentences.length; i += 2) out.push(sentences.slice(i, i + 2).join(' ').trim());
+    return out.filter(Boolean);
+}
+
 function headline(v) {
     const title = v.title || '';
     const both = `${title} ${v.description || ''}`;
@@ -132,7 +145,14 @@ function headline(v) {
     if (m) return `${upTo(m)}$${m[2]} off`;
     if (/free shipping/i.test(title) && !PRODUCT_DEAL_RE.test(title)) return 'Free shipping';
     m = PRODUCT_DEAL_RE.exec(title);
-    if (m) return m[0].replace(/^for\s*(?:(?:from|only|just|as low as)\s+)?/i, '').replace(/\s+/g, '');
+    if (m) {
+        // A starting price keeps its "From" and the unit it is priced by (12-16, UI note #1479: Great Wolf's "for From $29
+        // per person" was headlined "$29").
+        const amount = m[0].replace(/^for\s*(?:(?:from|only|just|as low as)\s+)?/i, '').replace(/\s+/g, '');
+        const from = /^for\s+(?:from|as low as)\b/i.test(m[0]) ? 'From ' : '';
+        const unit = /^\s*(?:\/|per\s+)(person|night|guest|adult|child|room|month|year|day|week)\b/i.exec(title.slice(m.index + m[0].length));
+        return `${from}${amount}${unit ? `/${unit[1].toLowerCase()}` : ''}`;
+    }
     m = /(up to\s*)?\$\s?(\d[\d,]*(?:\.\d\d)?)\s*off/i.exec(both);
     if (m) return `${upTo(m)}$${m[2]} off`;
     return 'Code';
@@ -214,7 +234,7 @@ ${!opts.page && remind ? h`<p class="meta">${k(remind)}</p>` : ''}
 ${restrictionChips(v.restrictions)}
 ${quickReport(v, opts)}
 <details class="cpn-more"${opts.page ? ' open' : ''}><summary>Details</summary>
-${v.description ? h`<p>${v.description}</p>` : ''}
+${descriptionParas(v.description).map((para) => h`<p>${para}</p>`)}
 <p class="meta">${confidenceText(v)}</p>
 ${v.reports.last_report_at ? h`<p class="meta">Last report ${v.reports.last_report_at.slice(0, 10)} around ${v.reports.last_report_at.slice(11, 13)}:00 UTC</p>` : ''}
 <p class="meta">${expiryText(v.expiry)}</p>
@@ -523,4 +543,4 @@ function message({ heading, text, action }) {
 
 module.exports = {
     shopTab, isProductDeal, headline, moneyOf, symbolOf, currencyOf, home, shopsSection, merchantTrend, couponPage, couponCard, about, submitForm, submitted, connect, companion, COMPANION_RELEASE, watching, watchingGate, staff, message, STATUS_LABEL, statusLabel, SITE_SUMMARY,
-    regionName, BASIS_LABEL, restrictionsList };
+    regionName, BASIS_LABEL, restrictionsList, descriptionParas };
