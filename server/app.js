@@ -243,15 +243,14 @@ async function createApp(opts = {}) {
     app.use(createDiscoveryRoutes(ctx));
     const pages = rateLimit({ windowMs: 60_000, limit: 300, standardHeaders: true, legacyHeaders: false });
     const publicRoutes = createPublicRoutes(ctx);
-    // The agent layer (openvibe-shared/agent-layer): /.well-known/agent.json and the Markdown twins of the
-    // public pages. Mounted before the page routes but gated to twin requests only, so a browser keeps the
-    // page's own render (signed in or out) and only a twin request reaches the agent layer. The manifest
-    // path is matched exactly, so /.well-known/security.txt and the rest of /.well-known/ are untouched.
+    // Shared owns the public discovery cards and Markdown twins. Ordinary browsers keep the
+    // site's own pages. Exact card paths leave security.txt and other well-known entries alone.
     const agentLayer = require('openvibe-shared/agent-layer');
+    const discoveryCards = new Set(['/.well-known/agent.json', '/.well-known/mcp.json', '/.well-known/mcp']);
     agentLayer.mount({ use: (mw) => app.use((req, res, next) => {
         const p = req.path || '';
         const twin = p.endsWith('.md') || req.query.format === 'markdown' || /text\/markdown/.test(String(req.get('accept') || ''));
-        if (p !== '/.well-known/agent.json' && !twin) return next();
+        if (!discoveryCards.has(p) && !twin) return next();
         return mw(req, res, next);
     }) }, {
         descriptor: require('./agent-descriptor'),
