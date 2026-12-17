@@ -152,13 +152,36 @@ const { boot, check, done } = require('./helpers/boot');
         const row = await t.ctx.store.db.prepare('SELECT updated_at FROM coupons WHERE id = ?').get(codeId);
         assert.ok(couponMap.includes(`<loc>https://openvibe.coupons/c/${codeId}</loc><lastmod>${new Date(row.updated_at).toISOString().slice(0, 10)}</lastmod>`));
         assertSitemapLastmods((await t.get('/sitemap.xml')).text, 'sitemap');
+        // A pending (unreviewed) code must stay out of the feeds even if it is in the active table.
+        const carol = t.network.addUser('carol');
+        await t.get('/submit', { as: carol, form: { csrf: t.csrf(carol), merchant: shop.slug, code: 'DRAFT1', title: 'Pending code' } });
+        await t.ctx.store.db.query("UPDATE coupons SET review_state = 'pending' WHERE code = 'DRAFT1'");
         const rss = await t.get('/feed.xml');
         assert.match(rss.headers.get('content-type'), /rss/);
+        assert.strictEqual(rss.headers.get('cache-control'), 'public, max-age=300');
+        assert.ok(rss.headers.get('etag'), 'RSS has an ETag');
         assert.match(rss.text, /VEG5/);
         assert.match(rss.text, /Expiry unknown/);
+        assert.ok(!rss.text.includes('DRAFT1'), 'a pending code stays out');
+        const atom = await t.get('/feed.atom');
+        assert.match(atom.headers.get('content-type'), /atom/);
+        assert.strictEqual(atom.headers.get('cache-control'), 'public, max-age=300');
+        assert.ok(atom.headers.get('etag'), 'Atom has an ETag');
+        assert.match(atom.text, /<entry>/);
+        assert.match(atom.text, /VEG5/);
+        assert.ok(!atom.text.includes('DRAFT1'), 'a pending code stays out of Atom');
         assert.match((await t.get('/atom.xml')).text, /<entry>/);
+        const cached = await t.get('/feed.atom', { headers: { 'if-none-match': atom.headers.get('etag') } });
+        assert.strictEqual(cached.status, 304, 'If-None-Match revalidates with 304');
         assert.strictEqual((await t.get('/feed.json')).json().items.length, 1);
         assert.match((await t.get(`/m/${shop.slug}/feed.xml`)).text, /VEG5/);
+        for (const path of ['/', '/?q=green']) {
+            const page = (await t.get(path)).text;
+            assert.ok(page.includes('<link rel="alternate" type="application/rss+xml" title="New codes" href="/feed.xml">'), `${path}: RSS head link`);
+            assert.ok(page.includes('<link rel="alternate" type="application/atom+xml" title="New codes" href="/feed.atom">'), `${path}: Atom head link`);
+        }
+        const llmsText = (await t.get('/llms.txt')).text;
+        assert.ok(llmsText.includes('- [Feeds](https://openvibe.coupons/feed.xml): RSS and Atom (https://openvibe.coupons/feed.atom) for new verified coupons'), 'llms.txt has the Feeds line');
     });
 
     await check('llms-full.txt carries only indexable entries, within its byte budget; the home page carries the AI summary', async () => {

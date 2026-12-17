@@ -55,9 +55,10 @@ const count = (html, re) => (html.match(re) || []).length;
         // WebPage (the summary), WebSite with its search, FAQPage (the questions shown), and ItemList when codes are listed.
         assert.ok(count(head, /<script type="application\/ld\+json">/g) >= 3, 'the home page\'s JSON-LD');
         for (const type of ['"@type":"WebPage"', '"@type":"WebSite"', '"@type":"FAQPage"']) assert.ok(head.includes(type), type);
-        for (const [type, href, title] of [['application/rss+xml', '/feed.xml', 'New codes (RSS)'], ['application/atom+xml', '/atom.xml', 'New codes (Atom)'], ['application/feed+json', '/feed.json', 'New codes (JSON Feed)']]) {
-            assert.ok(head.includes(`<link rel="alternate" type="${type}" href="${href}" title="${title}">`), `${href} feed link`);
+        for (const [type, title, href] of [['application/rss+xml', 'New codes', '/feed.xml'], ['application/atom+xml', 'New codes', '/feed.atom']]) {
+            assert.ok(head.includes(`<link rel="alternate" type="${type}" title="${title}" href="${href}">`), `${href} feed link`);
         }
+        assert.ok(head.includes('<link rel="alternate" type="application/feed+json" href="/feed.json" title="New codes (JSON Feed)">'), 'JSON feed link');
         assert.ok(home.includes('Recently shipped on OpenVibe.Coupons'), 'the shipped line stays on the home page');
     });
 
