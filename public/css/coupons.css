@@ -290,3 +290,7 @@ main:has(.cpn-shop-title) .ovk-sub { white-space: normal; }
 /* Task 70 (12-16): five summary numbers in two columns left the fifth alone on a third row at tablet widths;
    three columns put them in two rows (#1141). */
 @media (min-width: 601px) and (max-width: 1200px) { .cp-stats { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+
+/* Task 91 (12-16): empty list items create no overflowing run at the page edge (#1575). */
+main li:empty { display: none; }
+main li { overflow-wrap: anywhere; }
