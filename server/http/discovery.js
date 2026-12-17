@@ -9,13 +9,15 @@
  *   GET /sitemap.xml               sitemap index over the two sections below
  *   GET /sitemaps/merchants.xml    active shops with at least one active code (the gate decides)
  *   GET /sitemaps/coupons.xml      active codes only; lastmod = the code's real last change
- *   GET /feed.xml, /atom.xml, /feed.json    newly added active codes
+ *   GET /feed.xml, /feed.atom, /feed.json  newly added active codes (RSS/Atom via seo.feedXml)
+ *   GET /atom.xml                          same Atom feed as /feed.atom
  *   GET /m/:slug/feed.xml                  one shop's active codes
  *
  * Built from the database on every request, never for a viewer. Expired, taken-down, pending and
  * not-yet-reviewed codes, and pending or disabled shops, never appear: the lists start from the
  * active-results query, and every entry also passes through the gate.
  */
+const crypto = require('crypto');
 const express = require('express');
 const seo = require('openvibe-publishing/seo');
 const sharedSeo = require('openvibe-shared/seo');
@@ -26,6 +28,14 @@ function createDiscoveryRoutes({ config, store, merchants, coupons, publication 
     const router = express.Router();
     const abs = (p, opts) => seo.canonicalUrl(config.baseUrl, p, opts);
     const xml = (res, body, type = 'application/xml') => res.type(type).set('Cache-Control', cache.htmlHeaders({ maxAge: 300 })).send(body);
+    const sendFeed = (req, res, type, body) => {
+        const etag = `"${crypto.createHash('sha256').update(body).digest('hex').slice(0, 32)}"`;
+        res.type(type).set('Cache-Control', 'public, max-age=300').set('ETag', etag);
+        const inm = req.headers && req.headers['if-none-match'];
+        if (inm && String(inm).split(',').some((t) => t.trim() === etag || t.trim() === `W/${etag}`)) return res.status(304).end();
+        return res.send(body);
+    };
+    const bootTime = store.now();
 
     async function activeEntries() {
         const byMerchant = new Map();
@@ -75,8 +85,9 @@ function createDiscoveryRoutes({ config, store, merchants, coupons, publication 
             ],
             optional: [
                 { title: 'Sitemap', url: abs('/sitemap.xml') },
+                { title: 'Feeds', url: abs('/feed.xml'), note: `RSS and Atom (${abs('/feed.atom')}) for new verified coupons` },
                 { title: 'RSS', url: abs('/feed.xml') },
-                { title: 'Atom', url: abs('/atom.xml') },
+                { title: 'Atom', url: abs('/feed.atom') },
                 { title: 'JSON Feed', url: abs('/feed.json') },
                 { title: 'Full text for language models', url: abs('/llms-full.txt') },
             ],
@@ -155,18 +166,21 @@ function createDiscoveryRoutes({ config, store, merchants, coupons, publication 
             decision,
         }));
     }
-    const recent = async () => (await activeEntries()).slice(0, 50);
-    const channel = { title: 'OpenVibe.Coupons — new codes', link: abs('/'), description: 'Codes added to OpenVibe.Coupons, with their status and expiry.' };
-
-    router.get('/feed.xml', async (_req, res) => xml(res, seo.rssFeed({ ...channel, feedUrl: abs('/feed.xml'), language: 'en' }, feedItems(await recent())), 'application/rss+xml'));
-    router.get('/atom.xml', async (_req, res) => {
-        const items = feedItems(await recent());
-        // Atom needs an <updated>; an empty feed has been empty since this process started, so that
-        // instant is its last change (never the request time).
-        xml(res, seo.atomFeed({ ...channel, feedUrl: abs('/atom.xml'), ...(items.length ? {} : { updated: bootTime }) }, items), 'application/atom+xml');
-    });
+    const recent = async () => (await activeEntries()).filter((e) => e.decision.listable).slice(0, 50);
+    const channel = { title: 'OpenVibe.Coupons — new codes', link: abs('/'), description: 'Codes added to OpenVibe.Coupons, with their status and expiry.', language: 'en' };
+    const publicFeedItems = async () => feedItems(await recent()).map((i) => ({
+        title: i.title, link: i.url, guid: i.id, description: i.summary, published: i.published, updated: i.updated,
+    }));
+    async function sendMainFeed(req, res, format) {
+        const items = await publicFeedItems();
+        const xml = sharedSeo.feedXml({ ...channel, ...(items.length ? {} : { updated: bootTime }), selfUrl: abs(format === 'rss' ? '/feed.xml' : '/feed.atom'), items }, { format });
+        return sendFeed(req, res, format === 'rss' ? 'application/rss+xml' : 'application/atom+xml', xml);
+    }
+    router.get('/feed.xml', async (req, res) => sendMainFeed(req, res, 'rss'));
+    router.get('/feed.atom', async (req, res) => sendMainFeed(req, res, 'atom'));
+    router.get('/atom.xml', async (req, res) => sendMainFeed(req, res, 'atom'));
     router.get('/feed.json', async (_req, res) => {
-        res.type('application/feed+json').set('Cache-Control', cache.htmlHeaders({ maxAge: 300 })).send(JSON.stringify(seo.jsonFeed({ ...channel, feedUrl: abs('/feed.json') }, feedItems(await recent()))));
+        res.type('application/feed+json').set('Cache-Control', cache.htmlHeaders({ maxAge: 300 })).send(JSON.stringify(seo.jsonFeed({ ...channel, feedUrl: abs('/feed.json') }, feedItems((await activeEntries()).slice(0, 50)))));
     });
     router.get('/m/:slug/feed.xml', async (req, res, next) => {
         const m = await merchants.get(req.params.slug);
@@ -175,7 +189,6 @@ function createDiscoveryRoutes({ config, store, merchants, coupons, publication 
         xml(res, seo.rssFeed({ title: `${m.name} codes — OpenVibe.Coupons`, link: publication.merchantUrl(m), description: `Active codes for ${m.name}.`, feedUrl: abs(`/m/${m.slug}/feed.xml`), language: 'en' }, feedItems(list)), 'application/rss+xml');
     });
 
-    const bootTime = store.now();
     return router;
 }
 

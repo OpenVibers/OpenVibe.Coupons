@@ -25,6 +25,7 @@ const frame = require('openvibe-shared/frame');
 const showcase = require('openvibe-shared/showcase');
 const cache = require('openvibe-shared/cache-policy');
 const seo = require('openvibe-publishing/seo');
+const sharedSeo = require('openvibe-shared/seo');
 const { renderPage, oneGraph } = require('../render/layout');
 const pages = require('../render/pages');
 const shop = require('../render/store');
@@ -38,6 +39,7 @@ const { SCOPES } = require('../auth/capabilities');
 
 const COUPON_ID_RE = /^cpn_[0-9A-HJKMNP-TV-Z]{26}$/;
 const SUBJECT_RE = /^usr_[0-9A-HJKMNP-TV-Z]{26}$/;
+const FEED_TAGS = sharedSeo.feedLinkTags({ rss: '/feed.xml', atom: '/feed.atom', title: 'New codes' });
 
 // The one Share sheet (openvibe-shared ov-share.js): its stylesheet and script, and the gate that draws itself from
 // markup. A page with a Share button needs the shared navbar, which loads the sheet on the first press.
@@ -178,7 +180,8 @@ function createPublicRoutes(ctx) {
             // The service's own one-line summary: the shell turns it into the ai-summary meta and the WebPage JSON-LD.
             summary: pages.SITE_SUMMARY, styles: [showcase.STYLESHEET], bodyClass: 'home',
             // The rule that shows the picked block of the codes' pick block: one per block, written for this page.
-            feeds: [{ type: 'rss', href: '/feed.xml', title: 'New codes (RSS)' }, { type: 'atom', href: '/atom.xml', title: 'New codes (Atom)' }, { type: 'json', href: '/feed.json', title: 'New codes (JSON Feed)' }],
+            feeds: [{ type: 'json', href: '/feed.json', title: 'New codes (JSON Feed)' }],
+            feedLinks: FEED_TAGS,
             jsonLd: [
                 { '@context': 'https://schema.org', '@type': 'WebSite', name: 'OpenVibe.Coupons', url: `${config.baseUrl}/`, potentialAction: { '@type': 'SearchAction', target: `${config.baseUrl}/?q={q}`, 'query-input': 'required name=q' } },
                 ...(listed.length ? [{ '@context': 'https://schema.org', '@type': 'ItemList', name: 'Coupon codes on OpenVibe.Coupons', itemListElement: listed.map((x, i) => ({ '@type': 'ListItem', position: i + 1, url: x.view.url, name: x.view.title })) }] : []),
@@ -198,7 +201,8 @@ function createPublicRoutes(ctx) {
         const list = shops.map((m) => ({ merchant: m, active: counts.get(m.id) || 0 }));
         send(req, res, 200, {
             title: `Search: ${q}`, decision: pageDecision('/', { indexable: false }), canonical: `${config.baseUrl}/`,
-            feeds: [{ type: 'rss', href: '/feed.xml', title: 'New codes (RSS)' }, { type: 'atom', href: '/atom.xml', title: 'New codes (Atom)' }, { type: 'json', href: '/feed.json', title: 'New codes (JSON Feed)' }],
+            feeds: [{ type: 'json', href: '/feed.json', title: 'New codes (JSON Feed)' }],
+            feedLinks: FEED_TAGS,
             body: pages.home({ merchants: list, recent, q, results: await merchants.search(q), total: list.length, showcase: false }),
         }, { cacheable: true });
     });
