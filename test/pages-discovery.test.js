@@ -97,6 +97,26 @@ const { boot, check, done } = require('./helpers/boot');
         assert.deepStrictEqual(mj.coupons.map((c) => c.code), ['VEG5']);
     });
 
+    await check('both public MCP card aliases describe the Network server, not a Coupons MCP endpoint', async () => {
+        const path = '/.well-known/mcp.json';
+        const [canonical, alias, head] = await Promise.all([t.get(path), t.get('/.well-known/mcp'), t.get(path, { method: 'HEAD' })]);
+        for (const read of [canonical, alias]) {
+            assert.strictEqual(read.status, 200);
+            assert.match(read.headers.get('content-type'), /application\/json/);
+            const card = read.json();
+            assert.strictEqual(card.network, 'OpenVibe');
+            assert.strictEqual(card.site, 'openvibe.coupons');
+            assert.strictEqual(card.agentCard, 'https://openvibe.coupons/.well-known/agent.json');
+            assert.deepStrictEqual(card.servers.map(({ url, transport }) => ({ url, transport })), [
+                { url: 'https://openvibe.services/mcp', transport: 'streamable-http' },
+            ]);
+        }
+        assert.deepStrictEqual(alias.json(), canonical.json());
+        assert.strictEqual(head.status, 200);
+        assert.strictEqual(head.text, '');
+        for (const path of ['/mcp', '/.well-known/mcp-preview']) assert.strictEqual((await t.get(path)).status, 404);
+    });
+
     await check('robots.txt, llms.txt, the sitemap index and sections, and the feeds', async () => {
         const robots = await t.get('/robots.txt');
         assert.match(robots.text, /Sitemap: https:\/\/openvibe\.coupons\/sitemap\.xml/);
