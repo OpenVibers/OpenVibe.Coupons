@@ -148,6 +148,11 @@ button.primary { background: var(--accent-strong, #2563eb); border-color: var(--
 .cpn-best strong { font-size: 1.1rem; }
 .cpn-best code { font-weight: 700; }
 .cpn-lede { padding: 0; margin: 0 0 8px; }
+/* The per-site glossary (plan-link-graph piece 7): term cards from the network registry. */
+.cpn-glossary { display: grid; gap: 10px; grid-template-columns: repeat(auto-fit, minmax(min(260px, 100%), 1fr)); margin: 0; }
+.cpn-glossary-term { min-width: 0; padding: 12px 14px; border: 1px solid var(--border, #1f2d47); border-radius: 12px; background: var(--bg-card, #131c2e); }
+.cpn-glossary-term dt { margin: 0 0 4px; font-weight: 700; }
+.cpn-glossary-term dd { margin: 0; color: var(--text-secondary, #96a7c2); font-size: .9rem; line-height: 1.45; }
 .ovk-icon-btn--on { color: var(--accent-light, #60a5fa); }
 
 /* The store page (the owner's rebuild, 2026-10-31): the shop's mark and name in the head, the best code in a

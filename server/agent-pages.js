@@ -4,7 +4,7 @@
 // A twin is the page's own render, signed out: the request that drives it carries no session, so every
 // page renders exactly as it does for a visitor who is not signed in - the same router, the same builders
 // and the same data. A page behind a person's own token (a watch, a review, an editor) has no twin.
-const PATHS = new Set(['/', '/about', '/companion', '/updates']);
+const PATHS = new Set(['/', '/about', '/companion', '/updates', '/glossary']);
 // The item pages the sitemap lists (shops at /m/<slug>, codes at /c/<id>) have twins too: each named one in its head and Link header, and it
 // answered 404 (11-03, tools/twin-named-check.js). Only a 200 page whose robots tag says index is twinned.
 const ITEM_RE = /^\/(?:m\/[a-z0-9-]+|c\/cpn_[0-9A-HJKMNP-TV-Z]{26})$/;

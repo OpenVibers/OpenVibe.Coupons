@@ -37,6 +37,7 @@ const { createSourcesImporter } = require('./clients/sources');
 const { createApi } = require('./http/api');
 const { createPublicRoutes } = require('./http/public');
 const { createDiscoveryRoutes } = require('./http/discovery');
+const { createGlossary, createGlossaryApiRoutes } = require('./http/glossary');
 const { createCouponsReadiness } = require('./observability');
 const { createActorLimits } = require('./http/actor-limits');
 const { createWorker } = require('./worker');
@@ -113,7 +114,16 @@ async function createApp(opts = {}) {
     const viewers = createViewerResolver({ auth, jwks, config, installs });
     const worker = createWorker({ config, coupons, importer, outbox, log });
 
-    const ctx = { config, store, accountData, accountSend, outbox, publication, merchants, coupons, reports, installs, watches, sharing, moderation, importer, auth, jwks, viewers, worker, indexnow, facts };
+    // /glossary and /api/glossary (plan-link-graph-1218 piece 7): terms whose official page lives on Coupons,
+    // from Network's term registry. Created once per app, cached in process, inert when Network is unavailable.
+    const glossary = opts.glossary || createGlossary({
+        fetchImpl,
+        termsUrl: config.glossary.termsUrl,
+        timeoutMs: config.glossary.timeoutMs,
+        now: store.now,
+        log,
+    });
+    const ctx = { config, store, accountData, accountSend, outbox, publication, merchants, coupons, reports, installs, watches, sharing, moderation, importer, auth, jwks, viewers, worker, indexnow, facts, glossary };
 
     const app = express();
     // GET /openapi.json (SEO-3): this service's public API as OpenAPI 3.1, generated from the contracts
@@ -237,6 +247,7 @@ async function createApp(opts = {}) {
 
     // ── API ─────────────────────────────────────────────────
     app.use('/api/v1', createApi(ctx));
+    app.use(createGlossaryApiRoutes({ glossary: ctx.glossary }));
     app.use('/api', (req, res) => contracts.http.sendProblem(res, 404, 'route.not_found', { detail: 'No such API route', ctx: req.ov }));
 
     // ── Discovery and pages ─────────────────────────────────

@@ -31,6 +31,7 @@ const pages = require('../render/pages');
 const shop = require('../render/store');
 const offer = require('../render/offer');
 const home = require('../render/home');
+const glossaryView = require('../render/glossary');
 // The short home (the owner's rule, 2026-10-30): pick blocks and folds.
 const { csrfToken, checkCsrf } = require('../auth/forms');
 const { ApiError } = require('./errors');
@@ -238,6 +239,23 @@ function createPublicRoutes(ctx) {
 
     router.get('/about', (req, res) => {
         send(req, res, 200, { title: 'How codes are labelled', decision: pageDecision('/about'), body: pages.about({ confidence }) }, { cacheable: true });
+    });
+
+    // The OpenVibe terms whose official page lives on OpenVibe.Coupons (plan-link-graph-1218 piece 7).
+    // The network registry answers or the page shows the honest empty state; never invented terms.
+    router.get('/glossary', async (req, res, next) => {
+        try {
+            const g = await ctx.glossary.get();
+            const ttl = ctx.glossary.cacheTtlMs(g);
+            send(req, res, 200, {
+                title: 'Glossary',
+                description: glossaryView.DESCRIPTION,
+                decision: pageDecision('/glossary'),
+                canonical: `${config.baseUrl}/glossary`,
+                jsonLd: glossaryView.jsonLd({ terms: g.terms, baseUrl: config.baseUrl }),
+                body: glossaryView.glossary({ terms: g.terms, registryVersion: g.version }),
+            }, { cacheable: !g.fallback && ttl > 0 });
+        } catch (err) { next(err); }
     });
 
     // ── Shops ───────────────────────────────────────────────

@@ -76,6 +76,7 @@ function createDiscoveryRoutes({ config, store, merchants, coupons, publication 
                     { title: 'OpenVibe.Coupons', url: abs('/'), note: 'all shops with recently added codes' },
                     { title: 'How codes are labelled', url: abs('/about'), note: 'statuses, the confidence formula, expiry, privacy' },
                     { title: 'The OpenVibe Companion', url: abs('/companion'), note: 'the open-source browser extension: codes for the shop you are on, tried when you ask; never rewrites referral links' },
+                    { title: 'Glossary', url: abs('/glossary'), note: 'the OpenVibe terms whose official page lives on OpenVibe.Coupons; JSON at /api/glossary' },
                 ] },
                 // The API is a primary entry for an agent; a shop as JSON is named in its note (a link to "/" would read
                 // as the home's Markdown twin).
@@ -142,7 +143,7 @@ function createDiscoveryRoutes({ config, store, merchants, coupons, publication 
     // The site's own pages (12-15, the owner: "anything not offered to search engines is offered": the home itself,
     // the companion, About and Updates were in no sitemap; only shops and codes were).
     router.get('/sitemaps/pages.xml', (_req, res) => {
-        xml(res, sharedSeo.sitemapXml(['/', '/companion', '/about', '/updates'].map((p) => ({ loc: abs(p) }))));
+        xml(res, sharedSeo.sitemapXml(['/', '/companion', '/about', '/updates', '/glossary'].map((p) => ({ loc: abs(p) }))));
     });
 
     router.get('/sitemaps/coupons.xml', async (_req, res) => {

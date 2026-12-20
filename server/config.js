@@ -113,6 +113,12 @@ function load(env = process.env) {
         // that is down or slow never delays the page.
         dealsUrl: trim(env.COUPONS_DEALS_API_URL || 'https://openvibe.deals'),
 
+        // Term registry for /glossary (plan-link-graph-1218 piece 7): Network's public GET /api/v1/terms.
+        glossary: {
+            termsUrl: trim(env.COUPONS_TERMS_URL || `${trim(env.OV_NETWORK_INTERNAL_URL || 'http://127.0.0.1:4000')}/api/v1/terms`),
+            timeoutMs: Math.max(500, int(env.COUPONS_TERMS_TIMEOUT_MS, 4000)),
+        },
+
         // IndexNow (openvibe-shared/indexnow): a key makes search engines recrawl a page the moment it
         // appears, changes or leaves the index. Unset: IndexNow is off — no key file, no requests.
         indexnowKey: String(env.INDEXNOW_KEY || '').trim(),
