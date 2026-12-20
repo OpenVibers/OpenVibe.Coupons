@@ -13,6 +13,8 @@ const DEFAULT_SUMMARY = 'Official page on the OpenVibe network.';
 const TTL_MS = 5 * 60 * 1000;
 const STALE_MS = 24 * 60 * 60 * 1000;
 const TIMEOUT_MS = 4000;
+const MAX_BODY_BYTES = 1024 * 1024;
+const MAX_TERMS = 5000;
 
 const cleanText = (v, n) => String(v == null ? '' : v).replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, n);
 
@@ -31,7 +33,9 @@ function cleanTerms(payload) {
     const list = payload && Array.isArray(payload.terms) ? payload.terms : [];
     const seen = new Set();
     const out = [];
-    for (const t of list) {
+    const limit = Math.min(list.length, MAX_TERMS);
+    for (let i = 0; i < limit; i++) {
+        const t = list[i];
         if (!isCouponTerm(t)) continue;
         let url;
         try { url = new URL(String(t.url)).href; } catch { continue; }
@@ -54,6 +58,34 @@ function cleanTerms(payload) {
     return out;
 }
 
+async function readJsonBounded(res, maxBytes = MAX_BODY_BYTES) {
+    const headerLen = res.headers && typeof res.headers.get === 'function' ? Number(res.headers.get('content-length')) : NaN;
+    if (Number.isFinite(headerLen) && headerLen > maxBytes) throw new Error('terms registry too large');
+    if (res.body && typeof res.body.getReader === 'function') {
+        const reader = res.body.getReader();
+        const chunks = [];
+        let total = 0;
+        try {
+            while (true) {
+                const { done, value } = await reader.read();
+                if (done) break;
+                const chunk = typeof value === 'string' ? Buffer.from(value) : Buffer.from(value);
+                total += chunk.length;
+                if (total > maxBytes) { try { await reader.cancel(); } catch { /* */ } throw new Error('terms registry too large'); }
+                chunks.push(chunk);
+            }
+        } finally { try { reader.releaseLock(); } catch { /* */ } }
+        return JSON.parse(Buffer.concat(chunks, total).toString('utf8'));
+    }
+    if (typeof res.text === 'function') {
+        const text = await res.text();
+        if (Buffer.byteLength(text, 'utf8') > maxBytes) throw new Error('terms registry too large');
+        return JSON.parse(text);
+    }
+    if (typeof res.json === 'function') return await res.json();
+    throw new Error('terms registry unreadable');
+}
+
 function createGlossary({ fetchImpl, termsUrl, timeoutMs = TIMEOUT_MS, ttlMs = TTL_MS, staleMs = STALE_MS, now = () => Date.now(), log = console } = {}) {
     const fetcher = fetchImpl || ((...args) => globalThis.fetch(...args));
     let cached = null;
@@ -65,7 +97,7 @@ function createGlossary({ fetchImpl, termsUrl, timeoutMs = TIMEOUT_MS, ttlMs = T
         try {
             const res = await fetcher(termsUrl, { headers: { Accept: 'application/json' }, signal: ctrl.signal });
             if (!res || !res.ok) throw new Error(`terms registry ${res && res.status}`);
-            const body = await res.json();
+            const body = await readJsonBounded(res);
             if (!body || typeof body !== 'object' || !Array.isArray(body.terms)) throw new Error('terms registry malformed');
             return { version: cleanText(body.version, 80) || null, terms: cleanTerms(body), at: now(), fallback: false };
         } finally {
@@ -136,4 +168,4 @@ function createGlossaryApiRoutes({ glossary }) {
     return router;
 }
 
-module.exports = { createGlossary, createGlossaryApiRoutes, cleanTerms, isCouponTerm, DEFAULT_SUMMARY, TTL_MS, STALE_MS, TIMEOUT_MS };
+module.exports = { createGlossary, createGlossaryApiRoutes, cleanTerms, isCouponTerm, DEFAULT_SUMMARY, TTL_MS, STALE_MS, TIMEOUT_MS, MAX_BODY_BYTES, MAX_TERMS };

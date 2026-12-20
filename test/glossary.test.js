@@ -104,5 +104,19 @@ function termsFetch({ status = 200, payload = TERMS, calls }) {
         });
     } finally { await down.close(); }
 
+    await check('oversized registry bodies and term lists are capped before parse/sort', async () => {
+        const gl = require('../server/http/glossary');
+        const oversized = await gl.createGlossary({
+            termsUrl: 'https://openvibe.coupons/api/v1/terms',
+            log: { warn() {} },
+            fetchImpl: async () => new Response(JSON.stringify({ version: 'x', terms: [], pad: 'a'.repeat(gl.MAX_BODY_BYTES + 100) }), { status: 200 }),
+        });
+        const out = await oversized.get();
+        assert.strictEqual(out.fallback, true, 'an oversized registry response is refused, not parsed');
+        assert.deepStrictEqual(out.terms, []);
+        const many = { terms: Array.from({ length: gl.MAX_TERMS + 25 }, (_, i) => ({ id: `t${i}`, label: `Term ${String(i).padStart(5, '0')}`, url: `https://openvibe.coupons/p/${i}`, summary: 'x' })) };
+        assert.strictEqual(gl.cleanTerms(many).length, gl.MAX_TERMS, 'term list is capped before sorting');
+    });
+
     done();
 })().catch((e) => { console.error(e); process.exit(1); });
