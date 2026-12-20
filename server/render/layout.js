@@ -91,13 +91,19 @@ function renderPage(o) {
     const account = signedIn
         ? `<a href="/watching">Watching</a> · <a href="/connect-extension">Connected browsers</a>${viewer.staff ? ' · <a href="/staff">Staff</a>' : ''} · <a href="/auth/logout?next=${loginNext}">Sign out</a>`
         : `<a href="/auth/login?next=${loginNext}">Sign in with OpenVibe</a>`;
+    // The front page's title says what the site is (search results show it); every other page is "<page> · OpenVibe.Coupons",
+    // with the suffix appended only when the whole title fits the 60-char budget (a long merchant name keeps
+    // its full text instead of a clipped suffix). Whitespace is normalized before measuring: the head renders
+    // single-spaced titles, so a double space in a merchant name, coupon title or search query must not by
+    // itself push an exactly-fitting title over the budget and strip the brand.
+    const titleText = o.title ? o.title.replace(/\s+/g, ' ').trim() : '';
+    const pageTitle = o.title
+        ? (titleText.length + SITE_NAME.length + 3 <= 60 ? `${titleText} · ${SITE_NAME}` : titleText)
+        : o.path === '/' ? `${SITE_NAME}: Promo Codes & Coupons, Expiry Checked` : SITE_NAME;
     return layout.renderDocument({
         site: 'coupons',
         siteName: SITE_NAME,
-        // The front page's title says what the site is (search results show it); every other page is "<page> · OpenVibe.Coupons",
-        // with the suffix appended only when the whole title fits the 60-char budget (a long merchant name keeps
-        // its full text instead of a clipped suffix).
-        title: o.title ? (o.title.length + SITE_NAME.length + 3 <= 60 ? `${o.title} · ${SITE_NAME}` : o.title) : o.path === '/' ? `${SITE_NAME}: Promo Codes & Coupons, Expiry Checked` : SITE_NAME,
+        title: pageTitle,
         description: o.description || 'Promo codes and coupons with merchant matching, restrictions, honest expiry and people\'s validity reports.',
         canonical: o.canonical,
         // The head names the page's own Markdown twin (openvibe-shared/agent-layer).
