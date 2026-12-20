@@ -94,9 +94,11 @@ function renderPage(o) {
     return layout.renderDocument({
         site: 'coupons',
         siteName: SITE_NAME,
-        // The front page's title says what the site is (search results show it); every other page is "<page> · OpenVibe.Coupons".
-        title: o.title ? `${o.title} · ${SITE_NAME}` : o.path === '/' ? `${SITE_NAME}: coupon codes with honest expiry` : SITE_NAME,
-        description: o.description || 'Coupon codes with merchant matching, restrictions, honest expiry and people\'s validity reports.',
+        // The front page's title says what the site is (search results show it); every other page is "<page> · OpenVibe.Coupons",
+        // with the suffix appended only when the whole title fits the 60-char budget (a long merchant name keeps
+        // its full text instead of a clipped suffix).
+        title: o.title ? (o.title.length + SITE_NAME.length + 3 <= 60 ? `${o.title} · ${SITE_NAME}` : o.title) : o.path === '/' ? `${SITE_NAME}: Promo Codes & Coupons, Expiry Checked` : SITE_NAME,
+        description: o.description || 'Promo codes and coupons with merchant matching, restrictions, honest expiry and people\'s validity reports.',
         canonical: o.canonical,
         // The head names the page's own Markdown twin (openvibe-shared/agent-layer).
         // The rules that show the picked block of a pick block are written for the page, because there is one per block.
