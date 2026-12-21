@@ -13,6 +13,8 @@
  *   GET  /coupons/:id                    coupons.coupon.lookup     | scope coupons.lookup
  *   GET  /coupons/:id/success            coupons.coupon.lookup     | scope coupons.lookup  (weekly, aggregate)
  *   GET  /stores/:slug/success           coupons.coupon.lookup     | scope coupons.lookup  (weekly, aggregate)
+ * Shared network feed (anonymous, CORS *, cached 60 s; openvibe-shared/feed-source):
+ *   GET  /feed/public                    newest public active non-expired codes as feed.item@1
  * People (Bearer Network token), installs and services acting for a person:
  *   POST /coupons/:id/report             coupons.report.create     | scope coupons.report
  *   POST /coupons/submit                 coupons.coupon.submit     (installs cannot submit)
@@ -35,9 +37,13 @@ const { CAPABILITIES, SCOPES } = require('../auth/capabilities');
 const { ApiError, run, jsonBody } = require('./errors');
 const { hosts } = require('openvibe-publishing/ingest');
 const cache = require('openvibe-shared/cache-policy');
+const { createFeedSource, FEED_PATH } = require('openvibe-shared/feed-source');
 const { fromExtension } = require('../domain/source-policy');
+const { createCouponsFeed } = require('../feed-source');
 
 const MOZ_EXTENSION_RE = /^moz-extension:\/\/[0-9a-f-]{36}$/;
+// createApi is mounted at /api/v1 in app.js, so the shared FEED_PATH is router-relative here.
+const FEED_ROUTE = FEED_PATH.replace(/^\/api\/v1(?=\/)/, '');
 
 function createApi(ctx) {
     const { config, viewers, merchants, coupons, reports, publication, actorLimits } = ctx;
@@ -143,6 +149,13 @@ function createApi(ctx) {
         if (v.kind === 'anonymous') throw new ApiError(401, 'auth.required', 'authentication required');
         throw new ApiError(403, 'auth.staff_required', 'staff only');
     }
+
+    // ── The shared network feed (feed coverage v2, plan 10c) ──
+    // Before viewers.api(): Network polls the public list anonymously with no Authorization header.
+    const feed = createCouponsFeed({ store: ctx.store, coupons, publication });
+    router.get(FEED_ROUTE, createFeedSource({
+        site: 'coupons', siteName: 'Coupons', origin: 'https://openvibe.coupons', list: feed.list,
+    }));
 
     router.use(viewers.api());
 
