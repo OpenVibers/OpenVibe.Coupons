@@ -46,6 +46,7 @@ const B = 'usr_01JZ0000000000000000000BBB';
                 await db.exec("INSERT INTO coupon_merchants (id, slug, name, status, created_by, created_at, updated_at) VALUES ($1, $2, $3, 'active', $4, 1, 1)", [`mer_${name}`, `m-${name}`, name, subject]);
                 await db.exec('INSERT INTO coupon_watches (subject, merchant_id, created_at) VALUES ($1, $2, 1)', [subject, `mer_${name}`]);
                 await db.exec("INSERT INTO extension_installs (id, subject, token_hash, token_hint, label, scopes, created_at, expires_at) VALUES ($1, $2, $3, 'cpx_abc', 'laptop', '[]', 1, 2)", [`cpi_${name}`, subject, `hash-${name}`]);
+                await db.exec('INSERT INTO test_subject (subject, seen_at) VALUES ($1, 1)', [subject]);
             }
             const exp = await deliver(ev('evt_01JZ0000000000000000000E01', 'network.account.export_requested', { export_id: 'exp_01JZ0000000000000000000EXP', subject: A }));
             assert.deepStrictEqual([exp.status, exp.json.outcome], [200, 'exported']);
@@ -60,6 +61,8 @@ const B = 'usr_01JZ0000000000000000000BBB';
             assert.deepStrictEqual([del.status, del.json.outcome], [200, 'erased']);
             assert.strictEqual(Number(await db.value('SELECT count(*)::int FROM coupon_watches WHERE subject = $1', [A])), 0);
             assert.strictEqual(Number(await db.value('SELECT count(*)::int FROM extension_installs WHERE subject = $1', [A])), 0);
+            assert.strictEqual(Number(await db.value('SELECT count(*)::int FROM test_subject WHERE subject = $1', [A])), 0, 'the QA marker row is erased');
+            assert.strictEqual(Number(await db.value('SELECT count(*)::int FROM test_subject WHERE subject = $1', [B])), 1);
             assert.strictEqual(Number(await db.value('SELECT count(*)::int FROM coupon_watches WHERE subject = $1', [B])), 1);
             assert.strictEqual(await db.value('SELECT created_by FROM coupon_merchants WHERE id = $1', ['mer_ada']), null, 'the catalogue row stays without its contributor');
             assert.strictEqual(await db.value('SELECT created_by FROM coupon_merchants WHERE id = $1', ['mer_bo']), B);

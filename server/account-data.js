@@ -24,6 +24,8 @@ const TABLES = [
     { table: 'coupon_application_hints', subject: 'created_by', file: null, erase: anonymize },
     // The provenance of a coupon stays (where the code was published); the person who submitted it is erased from it.
     { table: 'coupon_sources', subject: 'submitted_by', file: null, erase: anonymize },
+    // Network's QA/test-account marker cache (subject ids only): internal moderation metadata, erased with the person.
+    { table: 'test_subject', subject: 'subject', file: null, erase: 'delete' },
 ];
 
 function create({ db, log = console } = {}) {

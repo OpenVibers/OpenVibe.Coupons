@@ -137,12 +137,14 @@ const ID = (n) => `cpn_${String(n).padStart(26, '0')}`;
         assert.ok(working.text.includes('Minimum spend $50.00'), 'public restrictions are terms');
         assert.ok(working.text.includes('New customers only'));
         assert.ok(working.text.includes('In store only'), 'restriction markup is cleaned');
-        assert.ok(working.text.includes('Reported working. Last report 2026-09-21 15:20 UTC.'));
+        assert.ok(working.text.includes('Reported working. Last report 2026-09-21 15:00 UTC.'), 'report time is published to the hour only');
+        assert.ok(!working.text.includes('15:20') && !working.title.includes('15:20'), 'no finer report minutes leak');
         assert.ok(working.text.includes('Expires 2026-09-27 18:30:45 UTC.'), 'precise expiry time is preserved');
-        assert.ok(working.title.includes('Reported working. Last report 2026-09-21 15:20 UTC.'));
+        assert.ok(working.title.includes('Reported working. Last report 2026-09-21 15:00 UTC.'));
         assert.ok(working.title.includes('Expires 2026-09-27 18:30:45 UTC.'));
         assert.ok(working.title.includes('Minimum spend $50.00') && working.title.includes('New customers only'));
-        assert.ok(failed.text.includes('Reported not working. Last report 2026-09-20 09:05 UTC.'), 'a failed code shown on the site stays honestly labelled');
+        assert.ok(failed.text.includes('Reported not working. Last report 2026-09-20 09:00 UTC.'), 'a failed code shown on the site stays honestly labelled');
+        assert.ok(!failed.text.includes('09:05') && !failed.title.includes('09:05'), 'failed report minutes are rounded too');
         assert.ok(failed.text.includes('Expiry unknown.'));
         assert.ok(oldest.text.includes('Validity unknown.') && oldest.text.includes('Expiry unknown.'));
 

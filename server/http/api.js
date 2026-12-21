@@ -154,7 +154,7 @@ function createApi(ctx) {
     // Resolve the viewer first so an extension Origin or install token is recognized and extension-excluded codes
     // are left out of the feed response; Network polls anonymously with no Authorization header.
     router.use(viewers.api());
-    const feed = createCouponsFeed({ store: ctx.store, coupons, publication, log: ctx.log || console });
+    const feed = createCouponsFeed({ store: ctx.store, coupons, publication, testSubjects, log: ctx.log || console });
     router.get(FEED_ROUTE, feed.handler);
 
     // ── Lookup ──────────────────────────────────────────────

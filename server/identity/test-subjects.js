@@ -28,33 +28,50 @@ function createTestSubjects({ config, store, fetchImpl = globalThis.fetch, log =
     });
     const db = store.db;
     let timer = null;
-    const stats = { subjects: 0, refreshed_at: null, failures: 0 };
+    let ready = false;
+    const stats = { subjects: 0, refreshed_at: null, failures: 0, ready: false };
 
-    /** Replace the cached list with Network's answer. Throws on any malformed/unavailable answer; keeps the old list. */
+    /**
+     * Replace the cached list with Network's answer. Throws on any malformed/unavailable answer; keeps the old
+     * list and its ready state. A cold outage or missing grant leaves ready=false so public feed reads fail closed.
+     */
     async function refresh() {
         const res = await fetchImpl(`${base}/internal/identity/test-subjects`, {
             headers: { Accept: 'application/json', ...(await tokens.authHeaders()) },
             signal: AbortSignal.timeout(TIMEOUT_MS),
         });
         const body = await res.json().catch(() => null);
-        if (!res.ok || !body || !Array.isArray(body.subjects)) {
+        if (!res.ok || !body || typeof body !== 'object' || !Array.isArray(body.subjects)) {
             throw new Error(`Network ${res.status}${body && (body.code || body.error) ? `: ${body.code || body.error}` : ''}`);
         }
-        const subjects = [...new Set(body.subjects
-            .map((p) => p && p.subject && p.subject.id)
-            .filter((id) => SUBJECT_RE.test(String(id))))];
+        // A malformed entry makes the whole answer untrusted: never clear or partially replace QA exclusions.
+        const subjects = [];
+        for (const p of body.subjects) {
+            const subj = p && typeof p === 'object' ? p.subject : null;
+            const id = subj && typeof subj === 'object' ? subj.id : null;
+            if (!id || (subj.type !== undefined && subj.type !== 'user') || typeof id !== 'string' || !SUBJECT_RE.test(id)) {
+                throw new Error('Network test-subjects: malformed answer');
+            }
+            subjects.push(id);
+        }
+        const unique = [...new Set(subjects)];
         await store.tx(async () => {
-            for (const subject of subjects) {
+            for (const subject of unique) {
                 await db.prepare(`INSERT INTO test_subject (subject, seen_at) VALUES (?, ?)
                     ON CONFLICT (subject) DO UPDATE SET seen_at = excluded.seen_at`).run(subject, now());
             }
-            if (subjects.length) await db.prepare('DELETE FROM test_subject WHERE subject <> ALL(?)').run(subjects);
+            if (unique.length) await db.prepare('DELETE FROM test_subject WHERE subject <> ALL(?)').run(unique);
             else await db.prepare('DELETE FROM test_subject').run();
         });
-        stats.subjects = subjects.length;
+        ready = true;
+        stats.subjects = unique.length;
         stats.refreshed_at = new Date(now()).toISOString();
-        return subjects;
+        stats.ready = true;
+        return unique;
     }
+
+    /** True once at least one authoritative Network sync succeeded (even with an empty test-account list). */
+    function isReady() { return ready; }
 
     /** Record one subject identified as QA (for example a signed-in ovqa/ovprobe_ submission before the next sync). */
     async function mark(subject) {
@@ -77,7 +94,7 @@ function createTestSubjects({ config, store, fetchImpl = globalThis.fetch, log =
 
     function stop() { if (timer) clearInterval(timer); timer = null; }
 
-    return { refresh, mark, start, stop, status: () => ({ ...stats }) };
+    return { refresh, mark, start, stop, isReady, status: () => ({ ...stats }) };
 }
 
 module.exports = { createTestSubjects, REFRESH_MS };

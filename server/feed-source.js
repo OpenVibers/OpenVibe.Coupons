@@ -22,7 +22,7 @@
 const crypto = require('crypto');
 const { FEED_PATH } = require('openvibe-shared/feed-source');
 const { ACTIVE_SQL } = require('./domain/coupons');
-const { attributionOf, hidesFromExtension } = require('./domain/source-policy');
+const { POLICIES, attributionOf, hidesFromExtension } = require('./domain/source-policy');
 
 const ORIGIN = 'https://openvibe.coupons';
 const COUPON_ID_RE = /^cpn_[0-9A-HJKMNP-TV-Z]{26}$/;
@@ -41,24 +41,37 @@ const NOT_TEST_AUTHORED = `NOT EXISTS (
        OR EXISTS (SELECT 1 FROM coupon_sources qs WHERE qs.coupon_id = c.id AND qs.removed_at IS NULL AND qs.submitted_by = ts.subject)
 )`;
 const FEED_WHERE = `${ACTIVE_SQL} AND ${NOT_TEST_AUTHORED}`;
+// Policy source keys whose terms allow extension delivery (the same rule as mayReachExtension in source-policy).
+const EXTENSION_KEYS = Object.freeze(Object.entries(POLICIES).filter(([, p]) => p.extension === true).map(([key]) => key));
+// Filter extension-excluded codes in SQL before LIMIT so a browser extension still gets a full page of eligible codes.
+const EXTENSION_WHERE = `(NOT @extension OR (
+    EXISTS (SELECT 1 FROM coupon_sources s WHERE s.coupon_id = c.id AND s.removed_at IS NULL)
+    AND NOT EXISTS (
+        SELECT 1 FROM coupon_sources s
+        WHERE s.coupon_id = c.id AND s.removed_at IS NULL
+          AND s.kind NOT IN ('member','staff')
+          AND s.merchant_evidence <> 1
+          AND (s.source_key IS NULL OR NOT (s.source_key = ANY(@extension_keys)))
+    )
+))`;
 
 const COLUMNS = `c.id, c.code, c.title, c.description, c.status, c.expires_at, c.expires_precision,
         c.last_report_at, c.last_worked_at, c.last_failed_at,
         c.created_at, c.updated_at, m.name AS merchant_name, m.status AS merchant_status`;
 const FEED_SQL = `SELECT ${COLUMNS}
     FROM coupons c JOIN coupon_merchants m ON m.id = c.merchant_id
-    WHERE ${FEED_WHERE}
+    WHERE ${FEED_WHERE} AND ${EXTENSION_WHERE}
     ORDER BY c.created_at DESC, c.updated_at DESC, c.id DESC
     LIMIT @limit`;
 const FEED_BY_IDS_SQL = `SELECT ${COLUMNS}
     FROM coupons c JOIN coupon_merchants m ON m.id = c.merchant_id
-    WHERE c.id = ANY(@ids) AND ${FEED_WHERE}
+    WHERE c.id = ANY(@ids) AND ${FEED_WHERE} AND ${EXTENSION_WHERE}
     ORDER BY c.created_at DESC, c.updated_at DESC, c.id DESC`;
 const RESTORED_SQL = `SELECT ${COLUMNS}
     FROM coupon_feed_publications p
     JOIN coupons c ON c.id = p.source_id
     JOIN coupon_merchants m ON m.id = c.merchant_id
-    WHERE p.withdrawn = true AND ${FEED_WHERE}
+    WHERE p.withdrawn = true AND ${FEED_WHERE} AND ${EXTENSION_WHERE}
     ORDER BY c.created_at DESC, c.updated_at DESC, c.id DESC`;
 const RESTRICTIONS_SQL = `SELECT coupon_id, kind, value, amount_minor, currency
     FROM coupon_restrictions WHERE coupon_id = ANY(@ids) ORDER BY id`;
@@ -120,11 +133,23 @@ function clampLimit(value) {
     return Number.isFinite(n) ? Math.min(100, Math.max(1, Math.trunc(n))) : 50;
 }
 
-/** UTC date+time, including seconds only when they are nonzero. */
-function utcText(ms, { seconds = false } = {}) {
+/** UTC date+time; seconds/milliseconds only when nonzero (or asked for), never more precision than the value has. */
+function utcText(ms, { seconds = false, millis = false } = {}) {
     const iso = new Date(ms).toISOString();
-    const body = seconds && iso.slice(17, 19) !== '00' ? iso.slice(0, 19) : iso.slice(0, 16);
-    return `${body.replace('T', ' ')} UTC`;
+    const body = iso.slice(0, 19);
+    const frac = iso.slice(19, 23);
+    const nonzeroSeconds = body.slice(17, 19) !== '00';
+    if (millis) {
+        if (!nonzeroSeconds && frac === '.000') return `${iso.slice(0, 16).replace('T', ' ')} UTC`;
+        return `${body.replace('T', ' ')}${frac === '.000' ? '' : frac} UTC`;
+    }
+    const withSeconds = seconds && nonzeroSeconds;
+    return `${(withSeconds ? body : iso.slice(0, 16)).replace('T', ' ')} UTC`;
+}
+
+/** Report times are public to the hour (domain/coupons.js view); the feed must not expose finer report times. */
+function hourFloor(ms) {
+    return Math.floor(ms / 3600000) * 3600000;
 }
 
 function statusLine(row) {
@@ -133,37 +158,90 @@ function statusLine(row) {
     let ms = timeOf(row.last_report_at);
     if (ms == null && row.status === 'reported_working') ms = timeOf(row.last_worked_at);
     if (ms == null && row.status === 'reported_failed') ms = timeOf(row.last_failed_at);
-    return ms == null ? `${base}.` : `${base}. Last report ${utcText(ms)}.`;
+    return ms == null ? `${base}.` : `${base}. Last report ${utcText(hourFloor(ms))}.`;
 }
 
-/** Precise stated expiry: date-only precision says so; an instant keeps hour/minute/second UTC. */
+/** Precise stated expiry: date-only precision says so; an instant keeps hour/minute/second/fraction UTC. */
 function expiryLine(expiresMs, precision) {
     if (expiresMs == null) return 'Expiry unknown.';
     if (precision === 'date') return `Expires ${new Date(expiresMs).toISOString().slice(0, 10)} (end of day UTC).`;
-    return `Expires ${utcText(expiresMs, { seconds: true })}.`;
+    return `Expires ${utcText(expiresMs, { seconds: true, millis: true })}.`;
 }
 
-function buildTitle(code, offer, shop, facts) {
-    const suffix = facts.filter(Boolean).join(' · ');
-    if (!suffix) return clean(`${code} — ${offer} (${shop})`, TITLE_MAX);
-    const tail = ` · ${suffix}`;
-    const room = TITLE_MAX - code.length - tail.length;
-    if (room >= 8) return `${code} — ${clean(`${offer} (${shop})`, room)}${tail}`;
-    return clean(`${code} · ${suffix}`, TITLE_MAX);
+/** Bounded text keeping both ends (the distinguishing part of a shop or offer name) when shortened. */
+function shorten(v, max) {
+    const s = clean(v, 1000);
+    if (max <= 0) return '';
+    if (s.length <= max) return s;
+    if (max <= 2) return s.slice(0, max);
+    const head = Math.ceil((max - 1) / 2);
+    const tail = max - 1 - head;
+    return `${s.slice(0, head).trimEnd()}…${s.slice(s.length - tail).trimStart()}`;
 }
 
-function buildText(parts) {
-    const { head, status, expiry, credit, restrictions, description } = parts;
-    let text = [head, status, expiry, credit].filter(Boolean).join(' ');
-    const append = (value, max) => {
-        if (!value || text.length >= TEXT_MAX) return;
+/** Identity of one code, keeping code, offer and shop visible even when bounded for grouped cards. */
+function fitIdentity(code, offer, shop, max) {
+    const sep = ' — ';
+    const full = `${code}${sep}${offer} (${shop})`;
+    if (full.length <= max) return full;
+    const cMax = Math.max(1, Math.min(code.length, Math.max(4, Math.floor(max * 0.35))));
+    const c = clean(code, cMax);
+    const overhead = c.length + sep.length + 3;
+    if (max <= overhead + 2) return clean(`${code}${sep}${offer}`, max);
+    const budget = max - overhead;
+    let sLen = Math.max(1, Math.min(shop.length, Math.max(4, Math.round(budget * 0.4))));
+    let oLen = Math.max(1, Math.min(offer.length, budget - sLen));
+    if (oLen < Math.min(offer.length, 4) && budget > 2) {
+        oLen = Math.min(offer.length, Math.min(4, budget - 1));
+        sLen = Math.max(1, budget - oLen);
+    }
+    let o = shorten(offer, Math.max(1, oLen));
+    let s = shorten(shop, Math.max(1, Math.min(shop.length, sLen)));
+    let unused = budget - o.length - s.length;
+    if (unused > 0 && o.length < offer.length) o = shorten(offer, o.length + unused);
+    unused = budget - o.length - s.length;
+    if (unused > 0 && s.length < shop.length) s = shorten(shop, s.length + unused);
+    const out = `${c}${sep}${o} (${s})`;
+    return out.length <= max ? out : clean(out, max);
+}
+
+/**
+ * Title facts in Network/Hub card order: credit and terms come before report status/expiry, and the first 120
+ * characters (what a grouped deal row shows) reserve room for the identity, mandatory attribution and terms.
+ * Distinct codes keep code, offer and shop even when long, so Network's hourly deal fold cannot collapse them.
+ */
+function buildTitle(code, offer, shop, { credit = '', restrictions = '', status = '', expiry = '' } = {}) {
+    const MIN_IDENTITY = 28;
+    const reserve = 120 - MIN_IDENTITY - 3 - (credit ? credit.length + 3 : 0);
+    let terms = clean(restrictions, Math.max(0, Math.min(80, reserve)));
+    const early = [credit, terms].filter(Boolean).join(' · ');
+    const earlyBudget = Math.max(MIN_IDENTITY, 120 - (early ? early.length + 3 : 0));
+    const tail = [credit, terms, status, expiry].filter(Boolean);
+    const tailLen = tail.length ? tail.join(' · ').length + 3 : 0;
+    const identityBudget = Math.max(8, Math.min(earlyBudget, TITLE_MAX - tailLen));
+    const identity = fitIdentity(code, offer, shop, identityBudget);
+    return clean([identity, ...tail].filter(Boolean).join(' · '), TITLE_MAX);
+}
+
+/** Text keeps attribution and terms ahead of description, with status and actual expiry inside Network's 280 limit. */
+function buildText({ head, status, expiry, credit, restrictions, description }) {
+    const h = clean(head, 56);
+    const cr = clean(credit, 40);
+    const st = clean(status, 64);
+    const ex = clean(expiry, 56);
+    const base = [h, cr, st, ex].filter(Boolean);
+    const baseLen = base.join(' ').length;
+    const restrMax = Math.max(0, Math.min(120, TEXT_MAX - baseLen - (base.length ? 1 : 0)));
+    const re = clean(restrictions, restrMax);
+    const parts = [h, cr, re, st, ex].filter(Boolean);
+    let text = parts.join(' ');
+    if (description && text.length < TEXT_MAX) {
         const room = TEXT_MAX - text.length - 1;
-        if (room <= 0) return;
-        const piece = clean(value, Math.min(max, room));
-        if (piece) text += ` ${piece}`;
-    };
-    append(restrictions, 320);
-    append(description, 320);
+        if (room > 0) {
+            const d = clean(description, Math.min(140, room));
+            if (d) text += ` ${d}`;
+        }
+    }
     return clean(text, TEXT_MAX);
 }
 
@@ -196,8 +274,7 @@ function feedItems(rows, { coupons = null, publication = null, restrictionsByCou
         const credit = attribution ? `Code via ${attribution.text}.` : '';
         const status = statusLine(row);
         const expiry = expiryLine(expiresMs, row.expires_precision);
-        const titleFacts = [status, expiry, credit, restrictionsLine, clean(description, 120)];
-        const title = buildTitle(code, offer, shop, titleFacts);
+        const title = buildTitle(code, offer, shop, { credit, restrictions: restrictionsLine, status, expiry });
         if (!title) continue;
         const head = `${shop} coupon code ${code}.`;
         const text = buildText({ head, status, expiry, credit, restrictions: restrictionsLine, description });
@@ -227,7 +304,7 @@ function sortByAt(items) {
     return items;
 }
 
-function createCouponsFeed({ store, coupons, publication, log = console } = {}) {
+function createCouponsFeed({ store, coupons, publication, testSubjects = null, log = console } = {}) {
     const { db } = store;
     const q = {
         newest: db.prepare(FEED_SQL),
@@ -239,19 +316,31 @@ function createCouponsFeed({ store, coupons, publication, log = console } = {}) 
         markWithdrawn: db.prepare(MARK_WITHDRAWN_SQL),
     };
 
+    /** A cold identity outage or missing Network grant has no authoritative QA list yet: fail closed. */
+    function qaReady() {
+        if (!testSubjects) return true;
+        if (typeof testSubjects.isReady === 'function') return testSubjects.isReady();
+        if (typeof testSubjects.status === 'function') {
+            const s = testSubjects.status();
+            return Boolean(s && s.ready);
+        }
+        return false;
+    }
+
     async function list({ limit = 50 } = {}) {
         const n = clampLimit(limit);
-        const rows = await q.newest.all({ now: store.now(), limit: n });
+        const rows = await q.newest.all({ now: store.now(), limit: n, extension: false, extension_keys: EXTENSION_KEYS });
         const ids = rows.map((r) => r && r.id).filter((id) => typeof id === 'string' && COUPON_ID_RE.test(id));
         const maps = await mapsFor(q, ids);
         return sortByAt(feedItems(rows, { coupons, publication, ...maps })).slice(0, n);
     }
 
     async function serve({ limit = 50, extension = false } = {}) {
+        if (!qaReady()) throw new Error('QA identity list is not ready');
         const n = clampLimit(limit);
         const now = store.now();
         return await store.tx(async () => {
-            const pageRows = await q.newest.all({ now, limit: n });
+            const pageRows = await q.newest.all({ now, limit: n, extension, extension_keys: EXTENSION_KEYS });
             const candidateIds = [...new Set((Array.isArray(pageRows) ? pageRows : [])
                 .map((r) => String(r && r.id || ''))
                 .filter((id) => COUPON_ID_RE.test(id)))];
@@ -264,23 +353,18 @@ function createCouponsFeed({ store, coupons, publication, log = console } = {}) 
                 .filter((id) => COUPON_ID_RE.test(id)))].sort();
             const wkeys = new Set(withdrawnIds);
             // One authoritative current read of the page candidates decides items after the withdrawal pass.
-            const currentRows = candidateIds.length ? await q.byIds.all({ ids: candidateIds, now }) : [];
-            const restoredRows = await q.restored.all({ now });
+            const currentRows = candidateIds.length ? await q.byIds.all({ ids: candidateIds, now, extension, extension_keys: EXTENSION_KEYS }) : [];
+            const restoredRows = await q.restored.all({ now, extension, extension_keys: EXTENSION_KEYS });
             const itemCandidateIds = (Array.isArray(currentRows) ? currentRows : []).map((r) => String(r && r.id || ''));
             const restoredIds = (Array.isArray(restoredRows) ? restoredRows : []).map((r) => String(r && r.id || ''));
             const maps = await mapsFor(q, [...itemCandidateIds, ...restoredIds, ...(extension ? withdrawnIds : [])]);
-            let items = sortByAt(feedItems(currentRows, { coupons, publication, ...maps })
-                .filter((it) => !wkeys.has(it.id))).slice(0, n);
+            const hidden = extension ? (id) => hidesFromExtension(maps.sourcesByCoupon.get(id) || []) : () => false;
+            const items = sortByAt(feedItems(currentRows, { coupons, publication, ...maps })
+                .filter((it) => !wkeys.has(it.id) && !hidden(it.id))).slice(0, n);
             const served = new Set(items.map((it) => it.id));
-            let restored = sortByAt(feedItems(restoredRows, { coupons, publication, ...maps })
-                .filter((it) => !served.has(it.id) && !wkeys.has(it.id)));
-            let withdrawn = withdrawnIds.map((id) => ({ id, type: 'coupon' }));
-            if (extension) {
-                const hidden = (id) => hidesFromExtension(maps.sourcesByCoupon.get(id) || []);
-                items = items.filter((it) => !hidden(it.id));
-                restored = restored.filter((it) => !hidden(it.id));
-                withdrawn = withdrawn.filter((w) => !hidden(w.id));
-            }
+            const restored = sortByAt(feedItems(restoredRows, { coupons, publication, ...maps })
+                .filter((it) => !served.has(it.id) && !wkeys.has(it.id) && !hidden(it.id)));
+            const withdrawn = withdrawnIds.filter((id) => !hidden(id)).map((id) => ({ id, type: 'coupon' }));
             return { items, withdrawn, restored };
         });
     }
@@ -290,7 +374,7 @@ function createCouponsFeed({ store, coupons, publication, log = console } = {}) 
             || /^[a-z][a-z-]*-extension:\/\//i.test(String(req && typeof req.get === 'function' ? req.get('origin') : '')));
         res.set({
             'Access-Control-Allow-Origin': '*', 'Content-Type': 'application/json; charset=utf-8',
-            'X-Content-Type-Options': 'nosniff', Vary: 'Origin',
+            'X-Content-Type-Options': 'nosniff', Vary: 'Origin, Authorization',
             'CDN-Cache-Control': 'no-store', 'Cloudflare-CDN-Cache-Control': 'no-store',
         });
         const limit = clampLimit(req && req.query && req.query.limit);
@@ -306,8 +390,11 @@ function createCouponsFeed({ store, coupons, publication, log = console } = {}) 
             site: 'coupons', site_name: 'Coupons',
             items: out.items, withdrawn: out.withdrawn, restored: out.restored,
         });
-        const tag = `"${crypto.createHash('sha1').update(body).digest('base64url').slice(0, 27)}"`;
-        res.set({ 'Cache-Control': 'public, max-age=60', ETag: tag });
+        // Anonymous and browser-extension answers have separate validators and caches even when their bodies
+        // coincide; an extension answer is private and never stored by a shared cache on 200 or 304.
+        const scope = extension ? 'extension' : 'anonymous';
+        const tag = `"${crypto.createHash('sha1').update(`${scope}\n${body}`).digest('base64url').slice(0, 27)}"`;
+        res.set({ 'Cache-Control': extension ? 'private, no-store' : 'public, max-age=60', ETag: tag });
         const inm = String((req.get && req.get('if-none-match')) || '').replace(/^W\//, '');
         if (inm && inm === tag) return res.status(304).end();
         const generated = typeof store.now === 'function' ? new Date(store.now()).toISOString() : new Date().toISOString();
