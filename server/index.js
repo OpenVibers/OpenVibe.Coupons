@@ -19,7 +19,7 @@ const { startSubscriptions } = require('openvibe-sdk/account-data');
 function createLifecycle({ server, ctx, exit, signals, extra = [] }) {
     return gracefulStop({
         name: 'Coupons', server, deadlineExitCode: 0, exit, signals,
-        stop: [() => ctx.worker.stop()],
+        stop: [() => ctx.worker.stop(), () => { if (ctx.testSubjects) ctx.testSubjects.stop(); }],
         close: [...extra, () => ctx.outbox.stop(), async () => { clearInterval(ctx.telemetryTick); if (ctx.retention) await ctx.retention.stop(); if (ctx.telemetry) await ctx.telemetry.stop(); }, () => ctx.store.close()],
     });
 }
@@ -38,6 +38,7 @@ async function start() {
     server.keepAliveTimeout = 65_000;
     ctx.outbox.start();
     ctx.worker.start();
+    ctx.testSubjects.start({ refreshNow: false });
     // telemetry_samples rows older than 14 days go: a minute after start, then daily (openvibe-sdk/telemetry).
     ctx.retention = startTelemetryRetention({ db: ctx.store.db, log: console, olderThanDays: 14 });
     // The request collector aggregates in memory and has no timer of its own (openvibe-sdk 0.46 createHttpTelemetry):

@@ -30,6 +30,7 @@ const { createCoupons } = require('./domain/coupons');
 const { createReports } = require('./domain/reports');
 const { createInstalls } = require('./domain/installs');
 const { createWatches } = require('./domain/watches');
+const { createTestSubjects } = require('./identity/test-subjects');
 const { createSharing } = require('./sharing');
 const { createFacts } = require('./domain/facts');
 const { createModeration } = require('./domain/moderation');
@@ -92,6 +93,12 @@ async function createApp(opts = {}) {
     const facts = createFacts({ config, log });
     const moderation = createModeration({ store, merchants, coupons, outbox });
     const importer = createSourcesImporter({ store, config, merchants, coupons, fetchImpl, log });
+    const testSubjects = opts.testSubjects || createTestSubjects({ config, store, fetchImpl, log, now: store.now });
+    // One initial identity sync (kept best-effort; an unavailable Network never blocks boot). The hourly timer
+    // starts in server/index.js; a failed refresh keeps the last good list.
+    if (!opts.testSubjects && config.oauth.clientSecret) {
+        await testSubjects.refresh().catch((err) => { log.warn && log.warn('[Test accounts] refresh failed:', err.message); });
+    }
     // Offline session verification and the service-token key share the SDK's process-wide JWKS client.
     const jwksUrl = `${config.networkInternalUrl}/api/.well-known/jwks`;
     const jwks = opts.jwks || jwksClient(jwksUrl, { log });
@@ -113,7 +120,7 @@ async function createApp(opts = {}) {
     const viewers = createViewerResolver({ auth, jwks, config, installs });
     const worker = createWorker({ config, coupons, importer, outbox, log });
 
-    const ctx = { config, store, accountData, accountSend, outbox, publication, merchants, coupons, reports, installs, watches, sharing, moderation, importer, auth, jwks, viewers, worker, indexnow, facts };
+    const ctx = { config, store, accountData, accountSend, outbox, publication, merchants, coupons, reports, installs, watches, sharing, moderation, importer, testSubjects, auth, jwks, viewers, worker, indexnow, facts, log };
 
     const app = express();
     // GET /openapi.json (SEO-3): this service's public API as OpenAPI 3.1, generated from the contracts

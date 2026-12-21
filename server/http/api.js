@@ -37,7 +37,7 @@ const { CAPABILITIES, SCOPES } = require('../auth/capabilities');
 const { ApiError, run, jsonBody } = require('./errors');
 const { hosts } = require('openvibe-publishing/ingest');
 const cache = require('openvibe-shared/cache-policy');
-const { createFeedSource, FEED_PATH } = require('openvibe-shared/feed-source');
+const { FEED_PATH } = require('openvibe-shared/feed-source');
 const { fromExtension } = require('../domain/source-policy');
 const { createCouponsFeed } = require('../feed-source');
 
@@ -46,7 +46,7 @@ const MOZ_EXTENSION_RE = /^moz-extension:\/\/[0-9a-f-]{36}$/;
 const FEED_ROUTE = FEED_PATH.replace(/^\/api\/v1(?=\/)/, '');
 
 function createApi(ctx) {
-    const { config, viewers, merchants, coupons, reports, publication, actorLimits } = ctx;
+    const { config, viewers, merchants, coupons, reports, publication, actorLimits, testSubjects } = ctx;
     const router = express.Router();
     // Per-actor limits (http/actor-limits.js), after the caller is resolved and its capability or scope
     // checked, before the route does any work: reads take the defaults (after the lookup limiter), writes
@@ -151,13 +151,11 @@ function createApi(ctx) {
     }
 
     // ── The shared network feed (feed coverage v2, plan 10c) ──
-    // Before viewers.api(): Network polls the public list anonymously with no Authorization header.
-    const feed = createCouponsFeed({ store: ctx.store, coupons, publication });
-    router.get(FEED_ROUTE, createFeedSource({
-        site: 'coupons', siteName: 'Coupons', origin: 'https://openvibe.coupons', list: feed.list,
-    }));
-
+    // Resolve the viewer first so an extension Origin or install token is recognized and extension-excluded codes
+    // are left out of the feed response; Network polls anonymously with no Authorization header.
     router.use(viewers.api());
+    const feed = createCouponsFeed({ store: ctx.store, coupons, publication, log: ctx.log || console });
+    router.get(FEED_ROUTE, feed.handler);
 
     // ── Lookup ──────────────────────────────────────────────
     router.options(['/merchants/resolve', '/merchants/:id/coupons'], lookupCors);
@@ -238,6 +236,9 @@ function createApi(ctx) {
         else if (v.subject) who = { actor: v.subject, kind: v.kind === 'user' && v.staff ? 'staff' : 'member', subject: v.subject };
         else throw new ApiError(403, 'auth.person_required', 'a submission needs the person it is from (X-OV-Subject for services)');
         const out = await submitCode(who, req.body || {}, { traceparent: req.get('traceparent'), limits: v.kind === 'service' ? scaled(config.limits, 10) : config.limits });
+        if (who.subject && testSubjects && v.kind === 'user' && /^(?:ovprobe_|ovqa)/i.test(String((v.user && v.user.username) || ''))) {
+            await testSubjects.mark(who.subject).catch(() => {});
+        }
         return {
             coupon: await coupons.view(out.coupon, { merchant: out.merchant }),
             merchant: { id: out.merchant.id, slug: out.merchant.slug, name: out.merchant.name, status: out.merchant.status },
