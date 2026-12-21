@@ -28,15 +28,35 @@ const TABLES = [
     { table: 'test_subject', subject: 'subject', file: null, erase: 'delete' },
 ];
 
-function create({ db, log = console } = {}) {
+// These rows must retain only the settled eligibility bit in the same statement that clears the person.
+const QA_ROWS = [['coupons', 'created_by'], ['coupon_sources', 'submitted_by']];
+const CUSTOM_ERASE = new Set([...QA_ROWS.map(([table]) => table), 'test_subject']);
+
+function create({ db, testSubjects, log = console } = {}) {
     return createAccountData({
-        db, service: 'coupons', tables: TABLES, log,
+        db, service: 'coupons', tables: TABLES.filter(({ table }) => !CUSTOM_ERASE.has(table)), log,
         /**
          * The watched-shops list's share row names its owner (the subject, which is also the list's id) and its
          * members. A table map cannot cover it: the rows go with the person, and so must everyone they had shared
          * the list with, or a deleted account would linger in somebody else's member list. Children first.
          */
-        extraErase: async (t, subjects) => {
+        extraErase: async (t, subjects, counts) => {
+            const ids = [...new Set(subjects)];
+            const authored = await t.many(`SELECT created_by AS subject FROM coupons WHERE created_by = ANY($1::text[])
+                UNION SELECT submitted_by FROM coupon_sources WHERE submitted_by = ANY($1::text[])`, [ids]);
+            // The Network tombstone still attests the QA bit even before the next scheduled list refresh.
+            const proofs = authored.length && testSubjects?.classifications
+                ? await testSubjects.classifications(authored.map(({ subject }) => subject)) : new Map();
+            for (const { subject } of authored) {
+                const qa = proofs.get(subject)?.qa ?? null;
+                for (const [table, column] of QA_ROWS) {
+                    const n = await t.exec(`UPDATE ${table} SET ${column} = NULL, qa =
+                        CASE WHEN qa IS TRUE OR EXISTS (SELECT 1 FROM test_subject WHERE subject = $1) THEN true ELSE $2 END
+                        WHERE ${column} = $1`, [subject, qa]);
+                    counts.add(counts.retained, 'tombstones', n);
+                }
+            }
+            counts.add(counts.erased, 'test_subject', await t.exec('DELETE FROM test_subject WHERE subject = ANY($1::text[])', [ids]));
             for (const subject of subjects) {
                 const id = String(subject).replace(/^user:/, '');
                 await t.exec('DELETE FROM coupons_share_defaults WHERE subject = $1', [id]);

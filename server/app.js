@@ -69,7 +69,6 @@ async function createApp(opts = {}) {
     });
     // PostgreSQL (ADR-035): opened and migrated here unless the caller (a test, a script) hands in a store.
     const store = opts.store || await openStore(config, { now: opts.now, log });
-    const accountData = opts.accountData || accountDataLib.create({ db: store.db, log });
     const accountSend = opts.accountSend || (config.oauth.clientSecret ? createNetworkSender({
         networkInternalUrl: config.networkInternalUrl, clientId: config.oauth.clientId, clientSecret: config.oauth.clientSecret, fetch: fetchImpl,
     }) : null);
@@ -94,6 +93,7 @@ async function createApp(opts = {}) {
     const moderation = createModeration({ store, merchants, coupons, outbox });
     const importer = createSourcesImporter({ store, config, merchants, coupons, fetchImpl, log });
     const testSubjects = opts.testSubjects || createTestSubjects({ config, store, fetchImpl, log, now: store.now });
+    const accountData = opts.accountData || accountDataLib.create({ db: store.db, testSubjects, log });
     // One initial identity sync (kept best-effort; an unavailable Network never blocks boot). The hourly timer
     // starts in server/index.js; a failed refresh keeps the last good list.
     if (!opts.testSubjects && config.oauth.clientSecret) {

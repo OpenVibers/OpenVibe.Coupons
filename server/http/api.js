@@ -232,7 +232,7 @@ function createApi(ctx) {
         const v = req.viewer;
         let who;
         if (v.kind === 'anonymous') throw new ApiError(401, 'auth.required', 'sign in to submit a code');
-        if (v.kind === 'service' && v.origin === 'ai') who = { actor: v.service, kind: 'ai', subject: null };
+        if (v.kind === 'service' && v.origin === 'ai') who = { actor: v.subject || v.service, kind: 'ai', subject: v.subject };
         else if (v.subject) who = { actor: v.subject, kind: v.kind === 'user' && v.staff ? 'staff' : 'member', subject: v.subject };
         else throw new ApiError(403, 'auth.person_required', 'a submission needs the person it is from (X-OV-Subject for services)');
         const qa = who.subject && testSubjects

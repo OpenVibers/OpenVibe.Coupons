@@ -38,7 +38,7 @@ async function startNetwork() {
         if (req.url === '/api/.well-known/jwks') return json(200, { public_key: publicPem, algorithm: 'RS256' });
         if (req.url === '/internal/identity/test-subjects' && req.method === 'GET') {
             const subjects = [...users.values()].filter((u) => u.is_test)
-                .map((u) => ({ subject: { type: 'user', id: u.subject }, username: u.username, display_name: u.display_name, avatar_url: null, banned: false, is_test: true }));
+                .map((u) => ({ subject: { type: 'user', id: u.subject }, username: u.username, display_name: u.display_name, avatar_url: null, banned: false, is_test: true, ...(u.deleted ? { deleted: true } : {}) }));
             return json(200, { subjects });
         }
         if (req.url === '/internal/identity/resolve-batch' && req.method === 'POST') {
@@ -46,7 +46,7 @@ async function startNetwork() {
             const results = {};
             for (const subjectId of b.subject_ids || []) {
                 const u = users.get(subjectId);
-                results[subjectId] = u ? { subject: { type: 'user', id: u.subject }, username: u.username, display_name: u.display_name, avatar_url: null, banned: false, is_test: Boolean(u.is_test) } : null;
+                results[subjectId] = u ? { subject: { type: 'user', id: u.subject }, username: u.username, display_name: u.display_name, avatar_url: null, banned: false, is_test: Boolean(u.is_test), ...(u.deleted ? { deleted: true } : {}) } : null;
             }
             return json(200, { results });
         }

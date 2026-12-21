@@ -38,10 +38,10 @@ const STATUS_WORD = Object.freeze({
 // Durable qa flags survive account erasure; legacy rows also match the current test_subject cache. A coupon created
 // by QA becomes eligible again when it has an independent non-QA live source (mixed evidence is not hidden), while
 // QA evidence added to an independently authored coupon does not hide it.
-const QA_AUTHORED = `(c.qa = true OR EXISTS (SELECT 1 FROM test_subject ts WHERE ts.subject = c.created_by))`;
+const QA_AUTHORED = `(c.qa IS NOT FALSE OR EXISTS (SELECT 1 FROM test_subject ts WHERE ts.subject = c.created_by))`;
 const INDEPENDENT_EVIDENCE = `EXISTS (
     SELECT 1 FROM coupon_sources qs
-    WHERE qs.coupon_id = c.id AND qs.removed_at IS NULL AND qs.qa = false
+    WHERE qs.coupon_id = c.id AND qs.removed_at IS NULL AND qs.qa IS FALSE
       AND NOT EXISTS (SELECT 1 FROM test_subject ts WHERE ts.subject = qs.submitted_by)
 )`;
 const NOT_TEST_AUTHORED = `NOT (${QA_AUTHORED} AND NOT ${INDEPENDENT_EVIDENCE})`;
@@ -212,24 +212,53 @@ function fitIdentity(code, offer, shop, max) {
     return out.length <= max ? out : clean(out, max);
 }
 
+const TERM_PRIORITY = ['new_customers_only', 'region', 'min_spend', 'other', 'category'];
+const MORE_TERMS = 'Full terms on offer page.';
+
+/** Material eligibility outranks long category lists. Never imply a shortened list is the complete offer. */
+function fitTerms(terms, max) {
+    const all = terms.join('; ');
+    if (all.length <= max) return all;
+    if (max < MORE_TERMS.length) return clean(all, max);
+    const visible = [];
+    let used = 0;
+    for (const term of terms) {
+        const budget = max - used - MORE_TERMS.length - 2;
+        if (budget <= 0) break;
+        if (term.length <= budget) {
+            visible.push(term);
+            used += term.length + 2;
+        } else if (!term.startsWith('Category:') && budget >= 24) {
+            visible.push(clean(term, budget - 1).replace(/\s+\S*$/, '') + '…');
+            break;
+        }
+    }
+    return [...visible, MORE_TERMS].join('; ');
+}
+
+function offerTerms(coupons, rows) {
+    if (!coupons || typeof coupons.restrictionsText !== 'function') return [];
+    return TERM_PRIORITY.flatMap((kind) => {
+        const entries = rows.filter((row) => row.kind === kind);
+        if (!entries.length) return [];
+        if (kind === 'region') return [`Region: ${entries.map((row) => row.value).join(', ')}`];
+        return entries.map((row) => clean(coupons.restrictionsText([row]).replace(/\n+/g, ' '), 300)).filter(Boolean);
+    });
+}
+
 /**
  * Title facts in Network/Hub card order: credit and terms come before report status/expiry, and the first 120
  * characters (what a grouped deal row shows) fit the identity, mandatory attribution and all actionable terms that
  * can fit (shortening identity before dropping terms). Distinct codes keep their distinguishing ends.
  */
-function buildTitle(code, offer, shop, { credit = '', restrictions = '', status = '', expiry = '' } = {}) {
+function buildTitle(code, offer, shop, { credit = '', restrictions = [], status = '', expiry = '' } = {}) {
     const MIN_IDENTITY = 8;
     const cr = clean(credit, 40);
     const st = clean(status, 64);
     const ex = clean(expiry, 56);
-    let terms = clean(restrictions, 160);
     const creditLen = cr ? cr.length + 3 : 0;
-    let identityBudget = 120 - creditLen - (terms ? terms.length + 3 : 0);
-    if (identityBudget < MIN_IDENTITY) {
-        const roomForTerms = Math.max(0, 120 - creditLen - MIN_IDENTITY - 3);
-        terms = clean(terms, roomForTerms);
-        identityBudget = Math.max(MIN_IDENTITY, 120 - creditLen - (terms ? terms.length + 3 : 0));
-    }
+    const terms = fitTerms(restrictions, 120 - creditLen - MIN_IDENTITY - 3);
+    let identityBudget = Math.max(MIN_IDENTITY, 120 - creditLen - (terms ? terms.length + 3 : 0));
     const tail = [cr, terms, st, ex].filter(Boolean);
     const tailLen = tail.length ? tail.join(' · ').length + 3 : 0;
     identityBudget = Math.max(8, Math.min(identityBudget, TITLE_MAX - tailLen));
@@ -250,26 +279,12 @@ function buildText({ head, status, expiry, credit, restrictions, description }) 
     const cr = clean(credit, 40);
     const st = clean(status, 64);
     const ex = clean(expiry, 56);
-    const re = clean(restrictions, 240);
-    const headFull = clean(head, 56);
-    const assemble = (h, r) => [h, cr, r, st, ex].filter(Boolean).join(' ');
-    let h = headFull;
-    let r = re;
-    let text = assemble(h, r);
-    if (text.length > TEXT_MAX) {
-        const withoutHead = assemble('', re);
-        if (withoutHead.length <= TEXT_MAX) {
-            const room = TEXT_MAX - (withoutHead.length ? withoutHead.length + 1 : 0);
-            h = clean(headFull, room);
-            r = re;
-        } else {
-            h = '';
-            const fixedText = assemble('', '');
-            const room = Math.max(0, TEXT_MAX - (fixedText ? fixedText.length + 1 : 0));
-            r = clean(re, room);
-        }
-        text = assemble(h, r);
-    }
+    const fixed = [cr, st, ex].filter(Boolean).join(' ');
+    const roomForTerms = Math.min(240, TEXT_MAX - fixed.length - (fixed ? 1 : 0));
+    const terms = fitTerms(restrictions, roomForTerms);
+    const body = [cr, terms, st, ex].filter(Boolean).join(' ');
+    const identity = clean(head, Math.min(56, TEXT_MAX - body.length - (body ? 1 : 0)));
+    let text = [identity, body].filter(Boolean).join(' ');
     if (description && text.length < TEXT_MAX) {
         const room = TEXT_MAX - text.length - 1;
         if (room > 0) {
@@ -300,19 +315,17 @@ function feedItems(rows, { coupons = null, publication = null, restrictionsByCou
             if (!url) continue;
         } catch { continue; }
         const restrictions = restrictionsByCoupon instanceof Map ? restrictionsByCoupon.get(row.id) || [] : [];
-        const restrictionText = coupons && typeof coupons.restrictionsText === 'function' && restrictions.length
-            ? coupons.restrictionsText(restrictions) : '';
-        const restrictionsLine = clean(restrictionText.replace(/\n+/g, '; '), 240);
+        const terms = offerTerms(coupons, restrictions);
         const description = clean(row.description || '', 320);
         const sources = sourcesByCoupon instanceof Map ? sourcesByCoupon.get(row.id) || [] : [];
         const attribution = attributionOf(sources);
         const credit = attribution ? `Code via ${attribution.text}.` : '';
         const status = statusLine(row);
         const expiry = expiryLine(expiresMs, row.expires_precision);
-        const title = buildTitle(code, offer, shop, { credit, restrictions: restrictionsLine, status, expiry });
+        const title = buildTitle(code, offer, shop, { credit, restrictions: terms, status, expiry });
         if (!title) continue;
         const head = `${shop} coupon code ${code}.`;
-        const text = buildText({ head, status, expiry, credit, restrictions: restrictionsLine, description });
+        const text = buildText({ head, status, expiry, credit, restrictions: terms, description });
         out.push({ id: row.id, type: 'coupon', kind: 'deal', title, text, url, at: new Date(atMs).toISOString() });
     }
     return out;
