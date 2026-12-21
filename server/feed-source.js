@@ -34,12 +34,17 @@ const STATUS_WORD = Object.freeze({
     reported_failed: 'Reported not working',
 });
 
-// QA-authored coupons are excluded in SQL so Network receives no system row for them and no author identity leaves.
-const NOT_TEST_AUTHORED = `NOT EXISTS (
-    SELECT 1 FROM test_subject ts
-    WHERE ts.subject = c.created_by
-       OR EXISTS (SELECT 1 FROM coupon_sources qs WHERE qs.coupon_id = c.id AND qs.removed_at IS NULL AND qs.submitted_by = ts.subject)
+// QA-only coupons are excluded in SQL so Network receives no system row for them and no author identity leaves.
+// Durable qa flags survive account erasure; legacy rows also match the current test_subject cache. A coupon created
+// by QA becomes eligible again when it has an independent non-QA live source (mixed evidence is not hidden), while
+// QA evidence added to an independently authored coupon does not hide it.
+const QA_AUTHORED = `(c.qa = true OR EXISTS (SELECT 1 FROM test_subject ts WHERE ts.subject = c.created_by))`;
+const INDEPENDENT_EVIDENCE = `EXISTS (
+    SELECT 1 FROM coupon_sources qs
+    WHERE qs.coupon_id = c.id AND qs.removed_at IS NULL AND qs.qa = false
+      AND NOT EXISTS (SELECT 1 FROM test_subject ts WHERE ts.subject = qs.submitted_by)
 )`;
+const NOT_TEST_AUTHORED = `NOT (${QA_AUTHORED} AND NOT ${INDEPENDENT_EVIDENCE})`;
 const FEED_WHERE = `${ACTIVE_SQL} AND ${NOT_TEST_AUTHORED}`;
 // Policy source keys whose terms allow extension delivery (the same rule as mayReachExtension in source-policy).
 const EXTENSION_KEYS = Object.freeze(Object.entries(POLICIES).filter(([, p]) => p.extension === true).map(([key]) => key));
@@ -179,15 +184,17 @@ function shorten(v, max) {
     return `${s.slice(0, head).trimEnd()}…${s.slice(s.length - tail).trimStart()}`;
 }
 
-/** Identity of one code, keeping code, offer and shop visible even when bounded for grouped cards. */
+/** Identity of one code, keeping distinguishing code ends, offer and shop visible even when bounded. */
 function fitIdentity(code, offer, shop, max) {
     const sep = ' — ';
     const full = `${code}${sep}${offer} (${shop})`;
     if (full.length <= max) return full;
-    const cMax = Math.max(1, Math.min(code.length, Math.max(4, Math.floor(max * 0.35))));
-    const c = clean(code, cMax);
+    if (max < 12) return shorten(code, Math.max(1, max));
+    // Keep both ends of a long code so same-prefix codes with distinct suffixes stay distinct in titles.
+    const cMax = Math.max(1, Math.min(code.length, Math.max(12, Math.floor(max * 0.35))));
+    const c = shorten(code, cMax);
     const overhead = c.length + sep.length + 3;
-    if (max <= overhead + 2) return clean(`${code}${sep}${offer}`, max);
+    if (max <= overhead + 2) return clean(`${c}${sep}${offer}`, max);
     const budget = max - overhead;
     let sLen = Math.max(1, Math.min(shop.length, Math.max(4, Math.round(budget * 0.4))));
     let oLen = Math.max(1, Math.min(offer.length, budget - sLen));
@@ -207,34 +214,62 @@ function fitIdentity(code, offer, shop, max) {
 
 /**
  * Title facts in Network/Hub card order: credit and terms come before report status/expiry, and the first 120
- * characters (what a grouped deal row shows) reserve room for the identity, mandatory attribution and terms.
- * Distinct codes keep code, offer and shop even when long, so Network's hourly deal fold cannot collapse them.
+ * characters (what a grouped deal row shows) fit the identity, mandatory attribution and all actionable terms that
+ * can fit (shortening identity before dropping terms). Distinct codes keep their distinguishing ends.
  */
 function buildTitle(code, offer, shop, { credit = '', restrictions = '', status = '', expiry = '' } = {}) {
-    const MIN_IDENTITY = 28;
-    const reserve = 120 - MIN_IDENTITY - 3 - (credit ? credit.length + 3 : 0);
-    let terms = clean(restrictions, Math.max(0, Math.min(80, reserve)));
-    const early = [credit, terms].filter(Boolean).join(' · ');
-    const earlyBudget = Math.max(MIN_IDENTITY, 120 - (early ? early.length + 3 : 0));
-    const tail = [credit, terms, status, expiry].filter(Boolean);
-    const tailLen = tail.length ? tail.join(' · ').length + 3 : 0;
-    const identityBudget = Math.max(8, Math.min(earlyBudget, TITLE_MAX - tailLen));
-    const identity = fitIdentity(code, offer, shop, identityBudget);
-    return clean([identity, ...tail].filter(Boolean).join(' · '), TITLE_MAX);
-}
-
-/** Text keeps attribution and terms ahead of description, with status and actual expiry inside Network's 280 limit. */
-function buildText({ head, status, expiry, credit, restrictions, description }) {
-    const h = clean(head, 56);
+    const MIN_IDENTITY = 8;
     const cr = clean(credit, 40);
     const st = clean(status, 64);
     const ex = clean(expiry, 56);
-    const base = [h, cr, st, ex].filter(Boolean);
-    const baseLen = base.join(' ').length;
-    const restrMax = Math.max(0, Math.min(120, TEXT_MAX - baseLen - (base.length ? 1 : 0)));
-    const re = clean(restrictions, restrMax);
-    const parts = [h, cr, re, st, ex].filter(Boolean);
-    let text = parts.join(' ');
+    let terms = clean(restrictions, 160);
+    const creditLen = cr ? cr.length + 3 : 0;
+    let identityBudget = 120 - creditLen - (terms ? terms.length + 3 : 0);
+    if (identityBudget < MIN_IDENTITY) {
+        const roomForTerms = Math.max(0, 120 - creditLen - MIN_IDENTITY - 3);
+        terms = clean(terms, roomForTerms);
+        identityBudget = Math.max(MIN_IDENTITY, 120 - creditLen - (terms ? terms.length + 3 : 0));
+    }
+    const tail = [cr, terms, st, ex].filter(Boolean);
+    const tailLen = tail.length ? tail.join(' · ').length + 3 : 0;
+    identityBudget = Math.max(8, Math.min(identityBudget, TITLE_MAX - tailLen));
+    const identity = fitIdentity(code, offer, shop, identityBudget);
+    let title = [identity, cr, terms, st, ex].filter(Boolean).join(' · ');
+    // Single cards have the full 300 characters: when the grouped first 120 shortened the identity, add the full
+    // code/offer/shop after the card facts when there is room (keeping status/expiry before the expansion).
+    const fullIdentity = `${clean(code, 64)} — ${clean(offer, 140)} (${clean(shop, 100)})`;
+    if (identity !== fullIdentity) {
+        if (title.length + 3 + fullIdentity.length <= TITLE_MAX) title += ` · ${fullIdentity}`;
+        else if (title.length + 3 + code.length <= TITLE_MAX) title += ` · ${code}`;
+    }
+    return clean(title, TITLE_MAX);
+}
+
+/** Text keeps attribution and all actionable terms ahead of description, with status and actual expiry inside 280. */
+function buildText({ head, status, expiry, credit, restrictions, description }) {
+    const cr = clean(credit, 40);
+    const st = clean(status, 64);
+    const ex = clean(expiry, 56);
+    const re = clean(restrictions, 240);
+    const headFull = clean(head, 56);
+    const assemble = (h, r) => [h, cr, r, st, ex].filter(Boolean).join(' ');
+    let h = headFull;
+    let r = re;
+    let text = assemble(h, r);
+    if (text.length > TEXT_MAX) {
+        const withoutHead = assemble('', re);
+        if (withoutHead.length <= TEXT_MAX) {
+            const room = TEXT_MAX - (withoutHead.length ? withoutHead.length + 1 : 0);
+            h = clean(headFull, room);
+            r = re;
+        } else {
+            h = '';
+            const fixedText = assemble('', '');
+            const room = Math.max(0, TEXT_MAX - (fixedText ? fixedText.length + 1 : 0));
+            r = clean(re, room);
+        }
+        text = assemble(h, r);
+    }
     if (description && text.length < TEXT_MAX) {
         const room = TEXT_MAX - text.length - 1;
         if (room > 0) {
@@ -267,7 +302,7 @@ function feedItems(rows, { coupons = null, publication = null, restrictionsByCou
         const restrictions = restrictionsByCoupon instanceof Map ? restrictionsByCoupon.get(row.id) || [] : [];
         const restrictionText = coupons && typeof coupons.restrictionsText === 'function' && restrictions.length
             ? coupons.restrictionsText(restrictions) : '';
-        const restrictionsLine = clean(restrictionText.replace(/\n+/g, '; '), 320);
+        const restrictionsLine = clean(restrictionText.replace(/\n+/g, '; '), 240);
         const description = clean(row.description || '', 320);
         const sources = sourcesByCoupon instanceof Map ? sourcesByCoupon.get(row.id) || [] : [];
         const attribution = attributionOf(sources);

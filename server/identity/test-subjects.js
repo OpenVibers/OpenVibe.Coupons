@@ -73,6 +73,21 @@ function createTestSubjects({ config, store, fetchImpl = globalThis.fetch, log =
     /** True once at least one authoritative Network sync succeeded (even with an empty test-account list). */
     function isReady() { return ready; }
 
+    /**
+     * Is this actor QA? A known QA username is recorded before the write (so it cannot enter in a gap before
+     * marking); otherwise the authoritative cached test_subject list decides. Returns true only for valid user ids.
+     */
+    async function identify(subject, { username = null } = {}) {
+        const id = String(subject || '');
+        if (!SUBJECT_RE.test(id)) return false;
+        if (/^(?:ovprobe_|ovqa)/i.test(String(username || ''))) {
+            await mark(id).catch(() => {});
+            return true;
+        }
+        const row = await db.prepare('SELECT 1 AS qa FROM test_subject WHERE subject = ?').get(id);
+        return Boolean(row);
+    }
+
     /** Record one subject identified as QA (for example a signed-in ovqa/ovprobe_ submission before the next sync). */
     async function mark(subject) {
         if (!SUBJECT_RE.test(String(subject || ''))) return false;
@@ -94,7 +109,7 @@ function createTestSubjects({ config, store, fetchImpl = globalThis.fetch, log =
 
     function stop() { if (timer) clearInterval(timer); timer = null; }
 
-    return { refresh, mark, start, stop, isReady, status: () => ({ ...stats }) };
+    return { refresh, mark, identify, start, stop, isReady, status: () => ({ ...stats }) };
 }
 
 module.exports = { createTestSubjects, REFRESH_MS };

@@ -5,6 +5,7 @@
  * distinct offers), and fail-closed QA identity sync on cold outage/missing grant/malformed responses.
  */
 const assert = require('assert');
+const { signDeliveryHeaders } = require('openvibe-sdk/events');
 const { boot, check, done } = require('./helpers/boot');
 
 const FEED = '/api/v1/feed/public';
@@ -234,8 +235,114 @@ const ID = (n) => `cpn_${String(n).padStart(26, '0')}`;
                 assert.deepStrictEqual(await app.ctx.testSubjects.refresh(), [qa.subject]);
             } finally { await app.close(); }
         });
+
+        await check('QA exclusion is durable before marking, for delegated publication, and mixed evidence keeps an independent offer', async () => {
+            const shop = await t.merchant({ name: 'QA Edge Shop', host: 'qa-edge-shop.com' });
+            // Direct QA user submits before the hourly identity refresh: marked before the write and flagged qa.
+            const qa = t.network.addUser('ovqa_early_direct', { is_test: true });
+            const direct = await t.submit(qa, { host: 'qa-edge-shop.com', code: 'QAEDGE1', title: 'QA direct early', evidence_url: 'https://qa-edge-shop.com/qa1' });
+            assert.ok([200, 201].includes(direct.status), direct.text);
+            const directId = direct.json().coupon.id;
+            assert.ok(await db.prepare('SELECT 1 FROM test_subject WHERE subject = ?').get(qa.subject), 'QA subject marked before/at write');
+            const directRow = await db.prepare('SELECT created_by, qa FROM coupons WHERE id = ?').get(directId);
+            assert.deepStrictEqual({ created_by: directRow.created_by, qa: directRow.qa }, { created_by: qa.subject, qa: true });
+            const directSource = await db.prepare('SELECT qa FROM coupon_sources WHERE coupon_id = ? ORDER BY id LIMIT 1').get(directId);
+            assert.strictEqual(directSource.qa, true);
+            let feed = await t.get(FEED);
+            assert.ok(!feed.text.includes('QAEDGE1') && !feed.text.includes('QA direct early'), 'direct QA offer stays out');
+
+            // A delegated service acting for a QA subject (no username in the token) is also QA from the sync cache.
+            const qaDelegated = t.network.addUser('delegated_qa_user', { is_test: true });
+            await t.ctx.testSubjects.refresh();
+            const svc = t.network.serviceToken('live', ['coupons.coupon.submit']);
+            const delegated = await t.get('/api/v1/coupons/submit', { as: svc, headers: { 'x-ov-subject': qaDelegated.subject }, json: { host: 'qa-edge-shop.com', code: 'QAEDGE2', title: 'QA delegated', evidence_url: 'https://qa-edge-shop.com/qa2' } });
+            assert.strictEqual(delegated.status, 201, delegated.text);
+            const delegRow = await db.prepare('SELECT created_by, qa FROM coupons WHERE id = ?').get(delegated.json().coupon.id);
+            assert.deepStrictEqual({ created_by: delegRow.created_by, qa: delegRow.qa }, { created_by: qaDelegated.subject, qa: true });
+            feed = await t.get(FEED);
+            assert.ok(!feed.text.includes('QAEDGE2'), 'delegated QA offer stays out');
+
+            // Mixed evidence: QA first then an ordinary member on the same evidence URL, and ordinary first then QA.
+            const member = t.network.addUser('edge_member');
+            const qaFirst = await t.submit(qa, { host: 'qa-edge-shop.com', code: 'MIXEDQA', title: 'QA first mixed', evidence_url: 'https://qa-edge-shop.com/mixed-qa' });
+            assert.ok([200, 201].includes(qaFirst.status), qaFirst.text);
+            const memberSame = await t.submit(member, { host: 'qa-edge-shop.com', code: 'MIXEDQA', title: 'Member same evidence', evidence_url: 'https://qa-edge-shop.com/mixed-qa' });
+            assert.ok([200, 201].includes(memberSame.status), memberSame.text);
+            const mixedSources = await db.prepare('SELECT qa FROM coupon_sources WHERE coupon_id = ? ORDER BY id').all(qaFirst.json().coupon.id);
+            assert.deepStrictEqual(mixedSources.map((s) => s.qa), [true, false], 'independent same-evidence submission recorded');
+            const ordinaryFirst = await t.submit(member, { host: 'qa-edge-shop.com', code: 'MIXEDORD', title: 'Ordinary first mixed', evidence_url: 'https://qa-edge-shop.com/mixed-ord' });
+            assert.ok([200, 201].includes(ordinaryFirst.status), ordinaryFirst.text);
+            const qaAfter = await t.submit(qa, { host: 'qa-edge-shop.com', code: 'MIXEDORD', title: 'QA added evidence', evidence_url: 'https://qa-edge-shop.com/mixed-ord-qa' });
+            assert.ok([200, 201].includes(qaAfter.status), qaAfter.text);
+            const ordinarySources = await db.prepare('SELECT qa FROM coupon_sources WHERE coupon_id = ? ORDER BY id').all(ordinaryFirst.json().coupon.id);
+            assert.deepStrictEqual(ordinarySources.map((s) => s.qa), [false, true]);
+            feed = await t.get(FEED);
+            assert.ok(feed.text.includes('MIXEDQA'), 'independent submission on mixed evidence remains in the feed');
+            assert.ok(feed.text.includes('MIXEDORD'), 'QA evidence does not hide an independently authored offer');
+            assert.ok(!feed.text.includes('QAEDGE1') && !feed.text.includes('QAEDGE2'), 'QA-only offers remain out');
+        });
+
+        await check('same-prefix codes stay distinct and material restrictions survive single and grouped cards', async () => {
+            const shop = await t.merchant({ name: 'Long Green Grocer Marketplace With Extra Words', host: 'long-grocer.com' });
+            const codes = ['SUMMER-SALE-PROMO-0001', 'SUMMER-SALE-PROMO-0002', 'SUMMER-SALE-PROMO-0003', 'SUMMER-SALE-PROMO-0004'];
+            const ids = [];
+            for (const [i, code] of codes.entries()) {
+                const r = await t.submit(t.network.addUser(`prefix_member_${i}`), {
+                    host: 'long-grocer.com', code, title: '20% off your next order of baskets and boxes with free delivery',
+                    description: 'A deliberately long description '.repeat(14), evidence_url: `https://long-grocer.com/promo-${i}`,
+                    restrictions: { min_spend: { amount: '50', currency: 'USD' }, new_customers_only: true, categories: ['Baskets and boxes'], other: 'In store only' },
+                });
+                assert.ok([200, 201].includes(r.status), r.text);
+                ids.push(r.json().coupon.id);
+                await addSource(r.json().coupon.id, { kind: 'source', sourceKey: 'dealnews-daily' });
+            }
+            const res = await t.get(`${FEED}?limit=50`);
+            assert.strictEqual(res.status, 200, res.text);
+            const items = res.json().items.filter((it) => ids.includes(it.id));
+            assert.strictEqual(items.length, 4, 'all four same-prefix offers are present');
+            assert.strictEqual(new Set(items.map((it) => it.title)).size, 4, 'four distinct titles keep Network from collapsing offers');
+            assert.strictEqual(new Set(items.map((it) => it.title.slice(0, 120))).size, 4, 'first 120 chars of every title are distinct');
+            assert.strictEqual(new Set(items.map((it) => it.title.replace(/\s+[—-]\s+[^—-]{2,40}$/, '').slice(0, 120))).size, 4, 'Shared crop keeps four distinct rows');
+            for (const it of items) {
+                assert.ok(codes.some((c) => it.title.includes(c)), `full code remains visible: ${it.title}`);
+                for (const term of ['Minimum spend $50.00', 'New customers only', 'Category: Baskets and boxes', 'In store only']) {
+                    assert.ok(it.text.includes(term), `single card text keeps ${term}: ${it.text}`);
+                    assert.ok(it.title.slice(0, 120).includes(term), `grouped card title keeps ${term}: ${it.title.slice(0, 120)}`);
+                }
+                assert.ok(it.title.slice(0, 120).includes('Code via DealNews.'), 'grouped card keeps DealNews credit');
+            }
+        });
     } finally {
         await t.close();
     }
+
+    const SECRET = `whsec_${'fixture'.repeat(6)}`;
+    const eraseApp = await boot({ env: { COUPONS_EVENTS_SECRET: SECRET }, accountSend: async () => ({ ok: true, status: 201 }) });
+    try {
+        await check('QA erasure leaves the durable non-identifying exclusion in place', async () => {
+            await eraseApp.merchant({ name: 'Erase QA Shop', host: 'erase-qa-shop.com' });
+            const qa = eraseApp.network.addUser('ovqa_erased', { is_test: true });
+            const r = await eraseApp.submit(qa, { host: 'erase-qa-shop.com', code: 'QAERASED', title: 'QA erased code', evidence_url: 'https://erase-qa-shop.com/erase' });
+            assert.ok([200, 201].includes(r.status), r.text);
+            const couponId = r.json().coupon.id;
+            assert.ok(!(await eraseApp.get(FEED)).text.includes('QAERASED'), 'QA offer starts out');
+            const raw = JSON.stringify({ event: {
+                event_id: 'evt_01JZ0000000000000000000E99', event_type: 'network.account.deleted', source: 'network', version: 1,
+                timestamp: new Date().toISOString(), payload: { deletion_id: 'del_01JZ0000000000000000000D99', subject: qa.subject, aliases: [] },
+            }, seq: 1 });
+            const delivered = await fetch(`${eraseApp.base}/internal/events`, { method: 'POST', body: raw, headers: { 'content-type': 'application/json', ...signDeliveryHeaders(raw, SECRET) } });
+            assert.strictEqual(delivered.status, 200, await delivered.text());
+            const edb = eraseApp.ctx.store.db;
+            const row = await edb.prepare('SELECT created_by, qa FROM coupons WHERE id = ?').get(couponId);
+            assert.deepStrictEqual({ created_by: row.created_by, qa: row.qa }, { created_by: null, qa: true }, 'identity erased but non-identifying QA flag remains');
+            const src = await edb.prepare('SELECT submitted_by, qa FROM coupon_sources WHERE coupon_id = ? ORDER BY id LIMIT 1').get(couponId);
+            assert.deepStrictEqual({ submitted_by: src.submitted_by, qa: src.qa }, { submitted_by: null, qa: true });
+            const marker = await edb.prepare('SELECT COUNT(*) AS n FROM test_subject WHERE subject = ?').get(qa.subject);
+            assert.strictEqual(Number(marker.n), 0, 'QA identity row erased');
+            const after = await eraseApp.get(FEED);
+            assert.strictEqual(after.status, 200, after.text);
+            assert.ok(!after.text.includes('QAERASED') && !after.text.includes(qa.subject), 'erased QA offer never returns');
+        });
+    } finally { await eraseApp.close(); }
     done();
 })().catch((e) => { console.error(e); process.exit(1); });

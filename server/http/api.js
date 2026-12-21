@@ -235,10 +235,10 @@ function createApi(ctx) {
         if (v.kind === 'service' && v.origin === 'ai') who = { actor: v.service, kind: 'ai', subject: null };
         else if (v.subject) who = { actor: v.subject, kind: v.kind === 'user' && v.staff ? 'staff' : 'member', subject: v.subject };
         else throw new ApiError(403, 'auth.person_required', 'a submission needs the person it is from (X-OV-Subject for services)');
-        const out = await submitCode(who, req.body || {}, { traceparent: req.get('traceparent'), limits: v.kind === 'service' ? scaled(config.limits, 10) : config.limits });
-        if (who.subject && testSubjects && v.kind === 'user' && /^(?:ovprobe_|ovqa)/i.test(String((v.user && v.user.username) || ''))) {
-            await testSubjects.mark(who.subject).catch(() => {});
-        }
+        const qa = who.subject && testSubjects
+            ? await testSubjects.identify(who.subject, { username: v.kind === 'user' && v.user ? v.user.username : null })
+            : false;
+        const out = await submitCode(who, req.body || {}, { traceparent: req.get('traceparent'), limits: v.kind === 'service' ? scaled(config.limits, 10) : config.limits, qa });
         return {
             coupon: await coupons.view(out.coupon, { merchant: out.merchant }),
             merchant: { id: out.merchant.id, slug: out.merchant.slug, name: out.merchant.name, status: out.merchant.status },
@@ -289,7 +289,7 @@ function createApi(ctx) {
     }));
 
     // ── The shared submission path (API and the /submit form) ──
-    async function submitCode(who, body, { traceparent, limits = config.limits } = {}) {
+    async function submitCode(who, body, { traceparent, limits = config.limits, qa = false } = {}) {
         const input = coupons.parseSubmission(body, ctx.store.now());
         let merchant = null;
         if (body.merchant_id) {
@@ -311,7 +311,7 @@ function createApi(ctx) {
             throw new ApiError(422, 'merchant.required', 'name the merchant: merchant_id, host or url');
         }
         if (merchant.status === 'disabled') throw new ApiError(409, 'merchant.disabled', 'this merchant was taken down');
-        return await coupons.submit(who, merchant, input, { limits, traceparent });
+        return await coupons.submit(who, merchant, input, { limits, traceparent, qa });
     }
 
     const store = () => ctx.store;
