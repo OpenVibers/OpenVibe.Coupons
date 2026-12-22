@@ -194,15 +194,39 @@ function bestCardCode(html) {
         assert.match(first.text, /IntersectionObserver/, 'and the slim bar follows it there too');
         assert.doesNotMatch(first.text, /Validity unknown/, 'an unreported deal says "No reports yet" too');
         assert.strictEqual((first.text.match(/One product/g) || []).length, 20, 'the first page shows twenty');
-        assert.match(first.text, /href="\/m\/[^"]+\?tab=deals&amp;deals=25">Show 5 more/, 'and a link to the rest');
+        assert.match(first.text, /1–20 of 25/, 'where this page is');
+        assert.match(first.text, /href="\/m\/[^"]+\?tab=deals&amp;page=2" rel="next">Next 5</, 'and a link to the rest');
         const landing = await t.get('/m/' + shop.slug);
         assert.match(landing.text, /aria-current="page"><span>Product deals/, 'the store opens on Product deals');
         assert.match(landing.text, /id="cpn-best-card"/, 'and the best code is still first');
-        const all = await t.get('/m/' + shop.slug + '?tab=deals&deals=25');
-        assert.strictEqual((all.text.match(/One product/g) || []).length, 25, 'the link shows them all');
-        assert.doesNotMatch(all.text, /Show \d+ more/, 'with nothing left to show, no link');
-        const silly = await t.get('/m/' + shop.slug + '?tab=deals&deals=-4');
+        const rest = await t.get('/m/' + shop.slug + '?tab=deals&page=2');
+        assert.strictEqual((rest.text.match(/One product/g) || []).length, 5, 'the link shows the rest');
+        assert.match(rest.text, /21–25 of 25/);
+        assert.doesNotMatch(rest.text, /rel="next"/, 'with nothing left to show, no next link');
+        assert.match(rest.text, /href="\/m\/[^"]+\?tab=deals" rel="prev">Previous 20</, 'and a way back');
+        const silly = await t.get('/m/' + shop.slug + '?tab=deals&page=-4');
         assert.strictEqual((silly.text.match(/One product/g) || []).length, 20, 'a nonsense count falls back to a page');
+    });
+
+    await check('a shop with more than 200 product deals counts them all and reaches the last one', async () => {
+        // The store page read a shop's first 200 codes and nothing more: the 201st was on no page, and the counts stopped at 200.
+        const shop = await t.merchant({ name: 'Big Shop', host: 'big-shop.com' });
+        const m = await t.ctx.store.db.prepare('SELECT id FROM coupon_merchants WHERE slug = ?').get(shop.slug);
+        const at = t.ctx.store.now() - 1000000;
+        for (let i = 0; i < 230; i++) {
+            await t.ctx.store.db.prepare(`INSERT INTO coupons (id, merchant_id, code, code_key, title, origin, created_at, updated_at)
+                VALUES (?, ?, ?, ?, ?, 'staff', ?, ?)`).run('cpn_big' + String(i).padStart(3, '0'), m.id, 'BIG' + i, 'BIG' + i, 'Lamp ' + i + ' for $' + (20 + i), at - i, at - i);
+        }
+        const first = await t.get('/m/' + shop.slug + '?tab=deals');
+        assert.strictEqual(first.status, 200);
+        assert.match(first.text, /230 codes/, 'the head counts every code');
+        assert.match(first.text, /1–20 of 230/, 'and the pages count every product deal');
+        const last = await t.get('/m/' + shop.slug + '?tab=deals&page=12');
+        assert.match(last.text, /221–230 of 230/, 'the last page is there');
+        assert.match(last.text, />BIG229</, 'with the oldest deal on it');
+        assert.doesNotMatch(last.text, /id="cpn-best-card"/, 'the best code leads the first page only');
+        const past = await t.get('/m/' + shop.slug + '?tab=deals&page=99');
+        assert.match(past.text, /221–230 of 230/, 'a page past the end shows the last one');
     });
 
     await t.close();

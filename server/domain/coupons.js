@@ -37,6 +37,9 @@ const { attributionOf, hidesFromExtension } = require('./source-policy');
 const ACTIVE_SQL = `c.review_state = 'published' AND c.status NOT IN ('expired','disabled')
                     AND (c.expires_at IS NULL OR c.expires_at > @now) AND m.status = 'active'`;
 
+/** A shop's codes in the order its store page reads them; the id last, so the order is the same on every read. */
+const ACTIVE_ORDER = `CASE c.status WHEN 'reported_working' THEN 0 WHEN 'unknown' THEN 1 ELSE 2 END, COALESCE(c.last_worked_at, 0) DESC, c.created_at DESC, c.id`;
+
 const CODE_RE = /^[\x21-\x7E]{1,64}$/;
 const REGION_RE = /^[A-Z]{2}$/;
 const CURRENCY_RE = /^[A-Z]{3}$/;
@@ -177,7 +180,11 @@ function createCoupons({ store, merchants, publication, outbox = null }) {
                              VALUES (?, ?, ?, ?, ?, ?, ?, ?)`),
         historyFor: db.prepare('SELECT from_status, to_status, confidence_before, confidence_after, reason, created_at FROM coupon_status_history WHERE coupon_id = ? ORDER BY id DESC LIMIT 50'),
         active: db.prepare(`SELECT c.* FROM coupons c JOIN coupon_merchants m ON m.id = c.merchant_id WHERE c.merchant_id = @merchant AND ${ACTIVE_SQL}
-                            ORDER BY CASE c.status WHEN 'reported_working' THEN 0 WHEN 'unknown' THEN 1 ELSE 2 END, COALESCE(c.last_worked_at, 0) DESC, c.created_at DESC LIMIT 200`),
+                            ORDER BY ${ACTIVE_ORDER} LIMIT 200`),
+        // Every active code of a shop as id and title only, in the same order: the store page counts and pages through
+        // them all (a shop with more than the 200 above, Amazon for one, kept the rest out of reach).
+        activeIndex: db.prepare(`SELECT c.id, c.title FROM coupons c JOIN coupon_merchants m ON m.id = c.merchant_id WHERE c.merchant_id = @merchant AND ${ACTIVE_SQL}
+                                 ORDER BY ${ACTIVE_ORDER} LIMIT 50000`),
         activeCount: db.prepare(`SELECT COUNT(*) AS n FROM coupons c JOIN coupon_merchants m ON m.id = c.merchant_id WHERE c.merchant_id = @merchant AND ${ACTIVE_SQL}`),
         activeCounts: db.prepare(`SELECT c.merchant_id, COUNT(*) AS n FROM coupons c JOIN coupon_merchants m ON m.id = c.merchant_id WHERE c.merchant_id = ANY(@merchants) AND ${ACTIVE_SQL} GROUP BY c.merchant_id`),
         recentlyEnded: db.prepare(`SELECT c.* FROM coupons c JOIN coupon_merchants m ON m.id = c.merchant_id
@@ -609,6 +616,7 @@ function createCoupons({ store, merchants, publication, outbox = null }) {
         history: async (id) => await q.historyFor.all(id),
         reportWeeks, merchantWeeks,
         active: async (merchantId) => await q.active.all({ merchant: merchantId, now: store.now() }),
+        activeIndex: async (merchantId) => await q.activeIndex.all({ merchant: merchantId, now: store.now() }),
         recentlyEnded: async (merchantId) => await q.recentlyEnded.all({ merchant: merchantId, now: store.now() }),
         recentActive: async (limit = 30) => await q.recentActive.all({ now: store.now(), limit }),
         endingSoon: async (withinMs, limit = 8) => await q.endingSoon.all({ now: store.now(), until: store.now() + withinMs, limit }),

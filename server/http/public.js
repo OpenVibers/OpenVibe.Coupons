@@ -278,9 +278,17 @@ function createPublicRoutes(ctx) {
         // (?tab=codes|deals|about). The recently ended codes are only read for Codes, where they fold.
         const codes = active.filter((v) => !pages.isProductDeal(v));
         const deals = active.filter(pages.isProductDeal);
-        const tab = pages.shopTab(req.query, active);
+        // The true counts and every product deal, a page at a time: the 200 above lead (the best code, the codes), and
+        // the index (id and title only) counts them all and picks the page of product deals the tab shows.
+        const index = await coupons.activeIndex(m.id);
+        const tab = pages.shopTab(req.query, index);
+        const dealIds = index.filter(pages.isProductDeal).map((r) => r.id);
+        const dealPages = Math.max(1, Math.ceil(dealIds.length / shop.DEALS_PAGE));
+        const dealsPage = Math.min(dealPages, Math.max(1, Math.floor(Number(req.query.page)) || 1));
+        const dealsItems = tab === 'deals' ? (await Promise.all(dealIds.slice((dealsPage - 1) * shop.DEALS_PAGE, dealsPage * shop.DEALS_PAGE)
+            .map(async (id) => { const c = await coupons.get(id); return c ? await coupons.view(c, { merchant: m }) : null; }))).filter(Boolean) : [];
         const ended = tab === 'codes' ? await Promise.all((await coupons.recentlyEnded(m.id)).map(async (c) => await coupons.view(c, { merchant: m }))) : [];
-        const decision = publication.merchantDecision(m, active.length);
+        const decision = publication.merchantDecision(m, index.length);
         const flashMsg = FLASH[req.query.done] || null;
         // The success chart summarises every code of the shop: it sits under the codes and the product deals.
         const success = tab === 'about' ? null : await coupons.merchantWeeks(m.id);
@@ -291,7 +299,7 @@ function createPublicRoutes(ctx) {
         const price = tab === 'about' ? await ctx.facts.latestPrice(domains[0] && domains[0].host) : null;
         send(req, res, 200, {
             title: `${m.name} coupon codes`,
-            description: active.length ? `${active.length} active code${active.length === 1 ? '' : 's'} for ${m.name}, with restrictions, expiry and people's reports.` : `No active codes for ${m.name} right now.`,
+            description: index.length ? `${index.length} active code${index.length === 1 ? '' : 's'} for ${m.name}, with restrictions, expiry and people's reports.` : `No active codes for ${m.name} right now.`,
             decision, canonical: publication.merchantUrl(m), jsonLd: jsonLd(m, null),
             feeds: [{ type: 'rss', href: `/m/${m.slug}/feed.xml`, title: `${m.name} codes (RSS)` }],
             chart: true,
@@ -301,8 +309,8 @@ function createPublicRoutes(ctx) {
             body: shop.storePage({
                 m, domains, hints: await coupons.merchantHints(m.id), codes, deals, ended, reportsThisWeek, price,
                 now, windowDays: confidence.WINDOW_DAYS,
-                viewer: req.viewer, csrf: csrf(req), back: `/m/${m.slug}${tab === 'codes' ? '' : `?tab=${tab}`}`, flashMsg, tab, success,
-                dealsShown: Math.min(500, Math.max(0, Math.floor(Number(req.query.deals)) || 0)),
+                viewer: req.viewer, csrf: csrf(req), back: `/m/${m.slug}${tab === 'codes' ? '' : `?tab=${tab}`}${tab === 'deals' && dealsPage > 1 ? `&page=${dealsPage}` : ''}`, flashMsg, tab, success,
+                counts: { codes: index.length - dealIds.length, deals: dealIds.length }, dealsItems, dealsPage,
                 watching: await watches.isWatching(req.viewer.subject, m),
             }),
         }, { cacheable: !flashMsg });
