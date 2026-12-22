@@ -7,7 +7,7 @@
  *   GET  /about                     statuses, the confidence formula, expiry, privacy, the helper
  *   GET  /m/:slug                   a shop: active codes with status, confidence, last report time,
  *                                   restrictions, expiry or "unknown"; recently ended codes apart
- *   GET  /m/:slug.json              the same as data
+ *   GET  /m/:slug.json              the same as data, every active code in pages (?offset=, ?limit= up to 200) with the total
  *   GET  /c/:id, /c/:id.json        one code (an expired code: noindex; taken down: 410)
  *   POST /c/:id/report              worked / didn't work (signed in, form token)
  *   POST /m/:slug/watch             watch / stop watching (signed in, form token)
@@ -241,13 +241,27 @@ function createPublicRoutes(ctx) {
     });
 
     // ── Shops ───────────────────────────────────────────────
-    async function merchantData(m) {
-        const active = await Promise.all((await coupons.active(m.id)).map(async (c) => await coupons.view(c, { merchant: m })));
+    // /m/<slug>.json pages through every active code: ?offset= (from 0) and ?limit= (1 to 200, 200 when absent). A
+    // value that is not a whole number in range reads as its default; the answer says which page it is.
+    const JSON_PAGE_MAX = 200;
+    function jsonPage(query) {
+        const whole = (v) => (typeof v === 'string' && /^\d{1,9}$/.test(v) ? Number(v) : null);
+        const limit = whole(query.limit);
+        return { offset: whole(query.offset) ?? 0, limit: limit >= 1 && limit <= JSON_PAGE_MAX ? limit : JSON_PAGE_MAX };
+    }
+
+    async function merchantData(m, { offset, limit }) {
+        const { rows, total } = await coupons.activeOfMerchant(m.id, { offset, limit });
+        const active = await Promise.all(rows.map(async (c) => await coupons.view(c, { merchant: m })));
+        const more = offset + active.length < total;
         return {
             merchant: { id: m.id, slug: m.slug, name: m.name, homepage_url: m.homepage_url, url: publication.merchantUrl(m),
                 domains: (await merchants.domains(m)).map((d) => ({ host: d.host, include_subdomains: Boolean(d.include_subdomains), path_prefix: d.path_prefix || null })),
                 hints: (await coupons.merchantHints(m.id)).map((x) => x.text) },
             coupons: active,
+            // `total` counts every active code of the shop, not only this page; `next` is null on the last page.
+            total, offset, limit,
+            next: more ? `${config.baseUrl}/m/${encodeURIComponent(m.slug)}.json?offset=${offset + limit}&limit=${limit}` : null,
         };
     }
 
@@ -261,8 +275,8 @@ function createPublicRoutes(ctx) {
     router.get('/m/:slug.json', async (req, res) => {
         const m = await visibleMerchant(req, res);
         if (!m) return;
-        const data = await merchantData(m);
-        const decision = publication.merchantDecision(m, data.coupons.length);
+        const data = await merchantData(m, jsonPage(req.query));
+        const decision = publication.merchantDecision(m, data.total);
         res.vary('Cookie'); res.vary('Authorization');
         res.set('Cache-Control', cache.htmlHeaders({ maxAge: 60 }));
         if (!decision.indexable) res.set('X-Robots-Tag', decision.robots);

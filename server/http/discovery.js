@@ -80,7 +80,7 @@ function createDiscoveryRoutes({ config, store, merchants, coupons, publication 
                 // The API is a primary entry for an agent; a shop as JSON is named in its note (a link to "/" would read
                 // as the home's Markdown twin).
                 { title: 'Data', links: [
-                    { title: 'Merchant lookup API', url: abs('/api/v1/merchants/resolve?host=amazon.com', { query: ['host'] }), note: 'any shop as JSON: append .json to its URL (/m/<slug>.json). GET /api/v1/merchants/resolve?host=<shop host> (a worked example above) and GET /api/v1/merchants/<id>/coupons; anonymous, rate-limited' },
+                    { title: 'Merchant lookup API', url: abs('/api/v1/merchants/resolve?host=amazon.com', { query: ['host'] }), note: 'any shop as JSON: append .json to its URL (/m/<slug>.json; ?offset= and ?limit= up to 200 page through every active code, with the total and a next link). GET /api/v1/merchants/resolve?host=<shop host> (a worked example above) and GET /api/v1/merchants/<id>/coupons; anonymous, rate-limited' },
                 ] },
             ],
             optional: [
