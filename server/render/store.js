@@ -22,7 +22,7 @@ const { html: h, raw } = ssr;
 const k = (markup) => raw(String(markup));
 const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
-const { isProductDeal, headline, shopTab, merchantTrend, couponCard, regionName, BASIS_LABEL } = require('./pages');
+const { isProductDeal, headline, shopTab, merchantTrend, couponCard, regionName, BASIS_LABEL, descriptionParas } = require('./pages');
 const { remindLink, remindIcon } = require('./remind');
 const { titleConditions } = require('./title-conditions');
 
@@ -152,6 +152,39 @@ function byEvidence(a, b) {
 }
 
 function hostOf(u) { try { return new URL(u).hostname; } catch { return u; } }
+
+/**
+ * Where the code itself was posted (plan 87 PRODUCT-02): the Sources item's canonical page first, then a page on the
+ * shop's own site, then the first link anyone gave. It is the code's source, never the shop's home page: a code with
+ * no recorded link says so instead of borrowing the shop's link.
+ */
+function sourceOf(v) {
+    const withUrl = (v.evidence || []).filter((e) => typeof e.url === 'string' && /^https?:\/\//i.test(e.url));
+    return withUrl.find((e) => e.sources_item) || withUrl.find((e) => e.merchant_page) || withUrl[0] || null;
+}
+
+/** "Source: dealnews.com", or "Source: no link recorded"; a link on the shop's own site says so. */
+function sourceHtml(v) {
+    const s = sourceOf(v);
+    if (!s) return 'Source: no link recorded';
+    return `Source: <a href="${esc(s.url)}" rel="nofollow ugc noopener">${esc(hostOf(s.url))}</a>${s.merchant_page ? ' (a page on the shop\'s own site)' : ''}`;
+}
+
+/** Past this many characters a row shows the start of the terms and links to the code's page for the rest. */
+const TERMS_MAX = 200;
+
+/**
+ * The code's own terms in plain words, as its source or submitter posted them (not the shop's full terms, which this
+ * site does not hold). A long text is cut at a word with a link to the code's page, where it is shown whole.
+ */
+function termsHtml(v) {
+    const text = descriptionParas(v.description).join(' ');
+    if (!text) return '';
+    if (text.length <= TERMS_MAX) return `Terms as posted: ${esc(text)}`;
+    const cut = text.slice(0, TERMS_MAX).replace(/\s+\S*$/, '');
+    return `Terms as posted: ${esc(cut)}… <a href="/c/${esc(v.id)}">Full terms</a>`;
+}
+
 function hidden(csrf) { return csrf ? h`<input type="hidden" name="csrf" value="${csrf}">` : ''; }
 
 /** The Copy button: it works only where the clipboard works (the kit shows it then), and copies the code. */
@@ -185,6 +218,8 @@ function bestCard(v, { now, windowDays, csrf, back, shop = '' }) {
 ${lr.ever ? h`<p class="cpn-meta">${lr.iso ? h`<time datetime="${lr.iso}">${lr.text}</time>` : lr.text}</p>` : ''}
 <p class="cpn-meta">${ex ? h`${ex.short}${ex.said ? h` · ${ex.said}` : ''}` : h`<span class="unknown">Expiry unknown</span>`}</p>
 ${limits.length ? h`<p class="cpn-meta cpn-limits">${limits.join(' · ')}</p>` : h`<p class="cpn-meta cpn-limits">No restrictions stated. That does not mean there are none.</p>`}
+${termsHtml(v) ? h`<p class="cpn-meta cpn-terms">${k(termsHtml(v))}</p>` : ''}
+<p class="cpn-meta cpn-source">${k(sourceHtml(v))}</p>
 <div class="cpn-votes">${reportForms(v, { csrf, back })}${remind ? k(remind) : ''}</div>
 </section>`;
 }
@@ -196,13 +231,15 @@ function codeRow(v, { now, windowDays, csrf, back, shop = '' }) {
     // No report yet: the status already says so, so it is not said twice.
     const facts = [statusText(v), ...(lr.ever ? [lr.text] : []), ex ? (ex.said ? `${ex.short} · ${ex.said}` : ex.short) : 'Expiry unknown'];
     const limits = restrictionText(v.restrictions, v.title, v.description);
+    // The code's own terms and where it was posted, each on its own line, apart from the shop's link in the head.
+    const terms = termsHtml(v);
     const codeId = v.id;
     // "Remind me" for the moment the code ends (plan L48 R3), with the row's other actions; only when the end is
     // known and still ahead. The row is narrow, so the link is the bell alone.
     const remind = remindIcon(v, { now, shop });
     return kit.row({
         titleHtml: `<a class="cpn-row-code" href="/c/${v.id}"><code>${esc(v.code)}</code></a> <span class="cpn-row-off">${esc(headline(v))}</span>`,
-        subHtml: `<span class="cpn-row-facts">${esc(facts.join(' · '))}</span>${limits.length ? `<span class="cpn-row-limits">${esc(limits.join(' · '))}</span>` : ''}`,
+        subHtml: `<span class="cpn-row-facts">${esc(facts.join(' · '))}</span>${limits.length ? `<span class="cpn-row-limits">${esc(limits.join(' · '))}</span>` : ''}${terms ? `<span class="cpn-row-terms">${terms}</span>` : ''}<span class="cpn-row-source">${sourceHtml(v)}</span>`,
         trail: `${copyButton(codeId, { small: true, kind: 'quiet' })}${remind}${reportForms(v, { csrf, back })}`,
     });
 }
@@ -352,4 +389,4 @@ function watchLink({ m, csrf, signedIn, watching, base }) {
     return h`<p class="ovk-note"><a class="ovk-btn ovk-btn--primary" href="/auth/login?next=${encodeURIComponent(base)}">Tell me when one appears</a></p>`;
 }
 
-module.exports = { storePage, DEALS_PAGE, restrictionText, STICKY_SCRIPT, statusText, lastReport, lastWorked, expiryOf, byEvidence, workedShare, tally, MIN_REPORTS };
+module.exports = { storePage, DEALS_PAGE, sourceOf, restrictionText, STICKY_SCRIPT, statusText, lastReport, lastWorked, expiryOf, byEvidence, workedShare, tally, MIN_REPORTS };
