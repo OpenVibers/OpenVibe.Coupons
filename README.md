@@ -167,7 +167,7 @@ The code is in `server/domain/hosts.js` and `server/domain/psl.js`. The tests ar
 |---|---|
 | `/` | The front page (`server/render/home.js`): a shop search and the site's numbers (active codes, shops with one, ending this week, added this week, with a stated end, people's reports), then codes reported working, ending soon and new (each a ticket with the code, the shop, what it is for, its end or "No end date stated" and its source's attribution; a code shows once), the shops, the Companion, what every code tells you, and six questions (FAQPage JSON-LD). A section with nothing to show is left out. A search (`?q=`) lists matching shops (noindex). |
 | `/about` | Statuses, the confidence formula, expiry, privacy and the browser helper. |
-| `/m/:slug`, `/m/:slug.json` | A shop, and the same as data. The page shows active codes with status, confidence, the last report time (to the hour), restrictions, expiry or "unknown", evidence and hints. Recently ended codes are listed apart. |
+| `/m/:slug`, `/m/:slug.json` | A shop, and the same as data. The page shows active codes with status, confidence, the last report time (to the hour), restrictions, expiry or "unknown", evidence and hints. Recently ended codes are listed apart. The JSON pages through every active code: `?offset=` (from 0) and `?limit=` (up to 200, the default), with `total` (all active codes), `offset`, `limit` and `next` (null on the last page). |
 | `/c/:id`, `/c/:id.json` | One code, with its status history. Expired: served but noindex. Taken down: 410. |
 | `POST /c/:id/report` | Worked or didn't work, with an optional reason. Needs sign-in and a form token. |
 | `POST /m/:slug/watch` | Watch or stop watching a shop. |
