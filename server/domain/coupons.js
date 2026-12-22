@@ -207,10 +207,15 @@ function createCoupons({ store, merchants, publication, outbox = null }) {
         activePage: db.prepare(`SELECT c.* FROM coupons c JOIN coupon_merchants m ON m.id = c.merchant_id WHERE ${ACTIVE_SQL} ORDER BY c.id LIMIT @limit OFFSET @offset`),
         allPage: db.prepare('SELECT c.* FROM coupons c ORDER BY c.id LIMIT @limit OFFSET @offset'),
         // One page of a shop's active codes for /m/<slug>.json, in the store page's order with the id last, so a page
-        // read after the one before it neither repeats nor skips a code (the plain `active` list stops at 200).
-        activeOfMerchantPage: db.prepare(`SELECT c.* FROM coupons c JOIN coupon_merchants m ON m.id = c.merchant_id WHERE c.merchant_id = @merchant AND ${ACTIVE_SQL}
-                                          ORDER BY CASE c.status WHEN 'reported_working' THEN 0 WHEN 'unknown' THEN 1 ELSE 2 END, COALESCE(c.last_worked_at, 0) DESC, c.created_at DESC, c.id
-                                          LIMIT @limit OFFSET @offset`),
+        // read after the one before it neither repeats nor skips a code (the plain `active` list stops at 200), and the
+        // count of all of them. One statement, so one snapshot: a code added or withdrawn while it runs is in both the
+        // rows and the count or in neither. A page past the end is one row with page_total and no code (id NULL).
+        activeOfMerchantPage: db.prepare(`WITH a AS (SELECT c.*, ROW_NUMBER() OVER (ORDER BY CASE c.status WHEN 'reported_working' THEN 0 WHEN 'unknown' THEN 1 ELSE 2 END,
+                                                                                         COALESCE(c.last_worked_at, 0) DESC, c.created_at DESC, c.id) AS page_pos
+                                                       FROM coupons c JOIN coupon_merchants m ON m.id = c.merchant_id WHERE c.merchant_id = @merchant AND ${ACTIVE_SQL})
+                                          SELECT n.page_total, a.* FROM (SELECT COUNT(*) AS page_total FROM a) n
+                                          LEFT JOIN a ON a.page_pos > @offset AND a.page_pos <= @end
+                                          ORDER BY a.page_pos`),
         dueExpiry: db.prepare(`SELECT id FROM coupons WHERE expires_at IS NOT NULL AND expires_at <= ? AND status NOT IN ('expired','disabled') LIMIT 500`),
         decaying: db.prepare(`SELECT DISTINCT c.id FROM coupons c LEFT JOIN coupon_validation_reports r ON r.coupon_id = c.id
                               WHERE c.status NOT IN ('expired','disabled') AND (c.confidence IS NOT NULL OR c.status <> 'unknown' OR r.updated_at > ?) LIMIT 2000`),
@@ -630,11 +635,15 @@ function createCoupons({ store, merchants, publication, outbox = null }) {
         activePage: async ({ limit = 200, offset = 0 } = {}) => await q.activePage.all({ now: store.now(), limit, offset }),
         /** One page of every code, any status (scripts/subscribe.js --reconcile: a code that left active results gets its tombstone). */
         allPage: async ({ limit = 200, offset = 0 } = {}) => await q.allPage.all({ limit, offset }),
-        /** One page of a shop's active codes and how many it has in all (the JSON twin of its page, /m/<slug>.json). */
+        /**
+         * One page of a shop's active codes and how many it has in all (the JSON twin of its page, /m/<slug>.json), read
+         * together in one statement so the rows and the total always describe the same set of codes.
+         */
         async activeOfMerchant(merchantId, { limit = 200, offset = 0 } = {}) {
-            const now = store.now();
-            const rows = await q.activeOfMerchantPage.all({ merchant: merchantId, now, limit, offset });
-            return { rows, total: Number((await q.activeCount.get({ merchant: merchantId, now })).n) || 0 };
+            const found = await q.activeOfMerchantPage.all({ merchant: merchantId, now: store.now(), offset, end: offset + limit });
+            const total = Number(found.length ? found[0].page_total : 0) || 0;
+            const rows = found.filter((r) => r.id != null).map(({ page_total, page_pos, ...c }) => c);
+            return { rows, total };
         },
         pendingReview: async () => await q.pendingReview.all(),
         pendingOfMerchant: async (merchantId) => (await q.byMerchantPending.all(merchantId)).map((r) => r.id),

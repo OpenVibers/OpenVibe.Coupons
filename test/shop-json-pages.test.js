@@ -96,6 +96,56 @@ const { boot, check, done } = require('./helpers/boot');
         assert.ok(!(await read('?offset=200')).coupons.some((c) => c.code === 'ENDSSOON'));
     });
 
+    // The rows and the total must describe one set of codes. Each check below changes the shop's codes the moment the
+    // page's rows have been read (as another request could), before anything else of the answer is read.
+    const small = await t.merchant({ name: 'Few Codes', host: 'few-codes.com' });
+    const sm = await db.prepare('SELECT id FROM coupon_merchants WHERE slug = ?').get(small.slug);
+    const later = t.ctx.store.now();
+    for (let i = 0; i < 3; i++) {
+        await insert.run('cpn_few' + i, sm.id, 'FEW' + i, 'FEW' + i, 'Offer FEW' + i, 'unknown', 'published', null, null, null, later - 1000, later - 1000);
+    }
+    const smallUrl = `/m/${small.slug}.json`;
+    const query = db.query;
+    async function readWhileChanging(change) {
+        let armed = true;
+        db.query = async function (text, values) {
+            const r = await query.call(this, text, values);
+            if (armed && typeof text === 'string' && /ORDER BY CASE c\.status/.test(text)) { armed = false; await change((x, v) => query.call(db, x, v)); }
+            return r;
+        };
+        try {
+            const r = await t.get(smallUrl);
+            assert.strictEqual(r.status, 200);
+            assert.ok(!armed, 'the change ran while the page was read');
+            return r.json();
+        } finally { db.query = query; }
+    }
+    const coherent = (page, label) => {
+        assert.strictEqual(page.coupons.length, page.total, `${label}: rows ${page.coupons.length}, total ${page.total}`);
+        assert.strictEqual(page.next, null, `${label}: no further page when every code is on this one`);
+    };
+
+    await check('a code added while the page is read is in both the rows and the total, or in neither', async () => {
+        const page = await readWhileChanging((run) => run(`INSERT INTO coupons (id, merchant_id, code, code_key, title, origin, status, review_state, created_at, updated_at)
+                                                         VALUES ('cpn_few9', $1, 'FEW9', 'FEW9', 'Offer FEW9', 'staff', 'unknown', 'published', $2, $2)`, [sm.id, later]));
+        coherent(page, 'added');
+        assert.strictEqual(page.total, 3, 'the answer is the snapshot from before the add');
+        const after = (await t.get(smallUrl)).json();
+        coherent(after, 'after the add');
+        assert.strictEqual(after.total, 4);
+        assert.ok(after.coupons.some((c) => c.code === 'FEW9'));
+    });
+
+    await check('a code withdrawn while the page is read leaves both the rows and the total, or neither', async () => {
+        const page = await readWhileChanging((run) => run("UPDATE coupons SET status = 'disabled' WHERE id = 'cpn_few0'"));
+        coherent(page, 'withdrawn');
+        assert.strictEqual(page.total, 4, 'the answer is the snapshot from before the withdrawal');
+        const after = (await t.get(smallUrl)).json();
+        coherent(after, 'after the withdrawal');
+        assert.strictEqual(after.total, 3);
+        assert.ok(!after.coupons.some((c) => c.code === 'FEW0'));
+    });
+
     await t.close();
     done();
 })();
