@@ -34,6 +34,7 @@ const home = require('../render/home');
 // The short home (the owner's rule, 2026-10-30): pick blocks and folds.
 const { csrfToken, checkCsrf } = require('../auth/forms');
 const { ApiError } = require('./errors');
+const { pageQuery, nextPage } = require('./paging');
 const confidence = require('../domain/confidence');
 const { SCOPES } = require('../auth/capabilities');
 
@@ -241,19 +242,9 @@ function createPublicRoutes(ctx) {
     });
 
     // ── Shops ───────────────────────────────────────────────
-    // /m/<slug>.json pages through every active code: ?offset= (from 0) and ?limit= (1 to 200, 200 when absent). A
-    // value that is not a whole number in range reads as its default; the answer says which page it is.
-    const JSON_PAGE_MAX = 200;
-    function jsonPage(query) {
-        const whole = (v) => (typeof v === 'string' && /^\d{1,9}$/.test(v) ? Number(v) : null);
-        const limit = whole(query.limit);
-        return { offset: whole(query.offset) ?? 0, limit: limit >= 1 && limit <= JSON_PAGE_MAX ? limit : JSON_PAGE_MAX };
-    }
-
     async function merchantData(m, { offset, limit }) {
         const { rows, total } = await coupons.activeOfMerchant(m.id, { offset, limit });
         const active = await Promise.all(rows.map(async (c) => await coupons.view(c, { merchant: m })));
-        const more = offset + active.length < total;
         return {
             merchant: { id: m.id, slug: m.slug, name: m.name, homepage_url: m.homepage_url, url: publication.merchantUrl(m),
                 domains: (await merchants.domains(m)).map((d) => ({ host: d.host, include_subdomains: Boolean(d.include_subdomains), path_prefix: d.path_prefix || null })),
@@ -261,7 +252,7 @@ function createPublicRoutes(ctx) {
             coupons: active,
             // `total` counts every active code of the shop, not only this page; `next` is null on the last page.
             total, offset, limit,
-            next: more ? `${config.baseUrl}/m/${encodeURIComponent(m.slug)}.json?offset=${offset + limit}&limit=${limit}` : null,
+            next: nextPage(`${config.baseUrl}/m/${encodeURIComponent(m.slug)}.json`, { offset, limit, shown: active.length, total }),
         };
     }
 
@@ -275,7 +266,7 @@ function createPublicRoutes(ctx) {
     router.get('/m/:slug.json', async (req, res) => {
         const m = await visibleMerchant(req, res);
         if (!m) return;
-        const data = await merchantData(m, jsonPage(req.query));
+        const data = await merchantData(m, pageQuery(req.query));
         const decision = publication.merchantDecision(m, data.total);
         res.vary('Cookie'); res.vary('Authorization');
         res.set('Cache-Control', cache.htmlHeaders({ maxAge: 60 }));

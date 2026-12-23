@@ -64,6 +64,20 @@ function hidesFromExtension(sources) {
     return !live.length || !live.every(mayReachExtension);
 }
 
+/** The source keys whose recorded terms let their codes reach a browser extension (the policies saying yes). */
+const EXTENSION_SOURCE_KEYS = Object.freeze(Object.keys(POLICIES).filter((k) => POLICIES[k].extension === true));
+
+/**
+ * The same rule as hidesFromExtension, as SQL over the code `c` (with @ext_keys bound to EXTENSION_SOURCE_KEYS), so a
+ * query can count and page the codes an extension may get in one statement. A code is hidden when it has no live
+ * source, or any live source that is not a member's or staff's submission, has no merchant-page evidence and is not a
+ * source key allowed above (a NULL anywhere reads as "not allowed"). Keep the two in step: test/api-merchant-pages
+ * compares them.
+ */
+const EXTENSION_HIDDEN_SQL = `(NOT EXISTS (SELECT 1 FROM coupon_sources s WHERE s.coupon_id = c.id AND s.removed_at IS NULL)
+    OR EXISTS (SELECT 1 FROM coupon_sources s WHERE s.coupon_id = c.id AND s.removed_at IS NULL
+               AND NOT COALESCE(s.kind IN ('member','staff') OR s.merchant_evidence = 1 OR s.source_key = ANY(@ext_keys), false)))`;
+
 /** An extension page's origin (Chrome, Edge, Brave, Firefox, Safari). */
 const EXTENSION_ORIGIN = /^[a-z][a-z-]*-extension:\/\//i;
 
@@ -72,4 +86,4 @@ function fromExtension(req) {
     return EXTENSION_ORIGIN.test(String(req.get('origin') || '')) || Boolean(req.viewer && req.viewer.kind === 'install');
 }
 
-module.exports = { POLICIES, policyFor, attributionOf, mayReachExtension, hidesFromExtension, fromExtension };
+module.exports = { POLICIES, EXTENSION_SOURCE_KEYS, EXTENSION_HIDDEN_SQL, policyFor, attributionOf, mayReachExtension, hidesFromExtension, fromExtension };

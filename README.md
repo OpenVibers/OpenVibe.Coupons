@@ -211,7 +211,7 @@ use a visitor's session against the API. Errors are RFC 9457 problems.
 | Route | Who | Capability or install scope |
 |---|---|---|
 | `GET /merchants/resolve?host=` | Anyone. Anonymous callers are rate-limited per IP, installs per install. | `coupons.merchant.resolve` / `coupons.lookup` |
-| `GET /merchants/:id/coupons` | Anyone (as above). | `coupons.coupon.lookup` / `coupons.lookup` |
+| `GET /merchants/:id/coupons` | Anyone (as above). Pages through every active code: `?offset=` (from 0) and `?limit=` (up to 200, the default), with `total`, `offset`, `limit` and `next` (null on the last page). | `coupons.coupon.lookup` / `coupons.lookup` |
 | `GET /merchants/:id`, `GET /coupons/:id` | Anyone. | `coupons.coupon.lookup` / `coupons.lookup` |
 | `GET /coupons/:id/success`, `GET /stores/:slug/success` | Anyone. | `coupons.coupon.lookup` / `coupons.lookup` |
 
@@ -219,7 +219,8 @@ A source's terms can keep its codes out of browser extensions (`server/domain/so
 say its content may not be used in a browser extension made available for public use, so a code from
 `dealnews-coupon-codes` is never in an answer to an extension (an `Origin` of `chrome-extension://`, `moz-extension://`
 or another `*-extension://` scheme, or an install's `cpx_` token): left out of `/merchants/:id/coupons` and of
-`active_codes`, and `GET /coupons/:id` answers 404. These answers vary on `Origin`. Every code view carries
+`active_codes`, and `GET /coupons/:id` answers 404. An extension's pages and `total` count only the codes it may get, and
+`left_out` counts every code held back from it, on every page. These answers vary on `Origin`. Every code view carries
 `attribution` (`{ text: 'DealNews', url }`, shown as "via DealNews" wherever the code is) and `extension_excluded`.
 | `POST /coupons/:id/report` `{outcome, reason?}` | A person: a Bearer Network token, an install token with `coupons.report`, or a service acting for `X-OV-Subject`. | `coupons.report.create` / `coupons.report` |
 | `POST /coupons/submit` `{merchant_id \| host \| url, code, title, description?, evidence_url?, expires?, expiry_basis?, restrictions?, hint?, ai_run_id?}` | A person, or `X-OV-Origin: ai` (held for review). Install tokens can't submit. | `coupons.coupon.submit` |
