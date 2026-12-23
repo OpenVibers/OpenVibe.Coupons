@@ -17,7 +17,7 @@
  *   GET  /staff …                   review and moderation (Network admins, COUPONS_STAFF_SUBJECTS)
  *
  * Caching: only pages rendered for an ANONYMOUS visitor with status 200 are `public, max-age=60`;
- * everything else is `private, no-store`. All pages vary on Cookie and Authorization.
+ * everything else is `private, no-store`. All pages vary on Cookie, Authorization and Accept.
  */
 const express = require('express');
 const ovServe = require('openvibe-shared/serve');
@@ -74,6 +74,10 @@ function createPublicRoutes(ctx) {
     function cacheHeaders(res, { cacheable, robots }) {
         res.vary('Cookie');
         res.vary('Authorization');
+        // One address, two answers: this HTML, and its Markdown twin for a reader whose Accept prefers Markdown
+        // (openvibe-shared/agent-layer, mounted in app.js). A shared cache must key on Accept, or the public
+        // HTML could be handed to an agent that asked for Markdown, or the other way round (SEARCH-02).
+        res.vary('Accept');
         res.set('Cache-Control', cacheable ? cache.htmlHeaders({ maxAge: 60 }) : cache.htmlHeaders({ private: true }));
         if (robots && robots !== 'index, follow') res.set('X-Robots-Tag', robots);
     }
