@@ -37,6 +37,9 @@ const { attributionOf, hidesFromExtension } = require('./source-policy');
 const ACTIVE_SQL = `c.review_state = 'published' AND c.status NOT IN ('expired','disabled')
                     AND (c.expires_at IS NULL OR c.expires_at > @now) AND m.status = 'active'`;
 
+/** A shop's codes in the order its store page reads them; the id last, so the order is the same on every read. */
+const ACTIVE_ORDER = `CASE c.status WHEN 'reported_working' THEN 0 WHEN 'unknown' THEN 1 ELSE 2 END, COALESCE(c.last_worked_at, 0) DESC, c.created_at DESC, c.id`;
+
 const CODE_RE = /^[\x21-\x7E]{1,64}$/;
 const REGION_RE = /^[A-Z]{2}$/;
 const CURRENCY_RE = /^[A-Z]{3}$/;
@@ -177,7 +180,15 @@ function createCoupons({ store, merchants, publication, outbox = null }) {
                              VALUES (?, ?, ?, ?, ?, ?, ?, ?)`),
         historyFor: db.prepare('SELECT from_status, to_status, confidence_before, confidence_after, reason, created_at FROM coupon_status_history WHERE coupon_id = ? ORDER BY id DESC LIMIT 50'),
         active: db.prepare(`SELECT c.* FROM coupons c JOIN coupon_merchants m ON m.id = c.merchant_id WHERE c.merchant_id = @merchant AND ${ACTIVE_SQL}
-                            ORDER BY CASE c.status WHEN 'reported_working' THEN 0 WHEN 'unknown' THEN 1 ELSE 2 END, COALESCE(c.last_worked_at, 0) DESC, c.created_at DESC LIMIT 200`),
+                            ORDER BY ${ACTIVE_ORDER} LIMIT 200`),
+        // Every active code of a shop as id and title only, in the same order: the store page counts and pages through
+        // them all (a shop with more than the 200 above, Amazon for one, kept the rest out of reach).
+        activeIndex: db.prepare(`SELECT c.id, c.title FROM coupons c JOIN coupon_merchants m ON m.id = c.merchant_id WHERE c.merchant_id = @merchant AND ${ACTIVE_SQL}
+                                 ORDER BY ${ACTIVE_ORDER} LIMIT 50000`),
+        // The rows the store page shows, read by id under the same rules and the same instant as the index: a code
+        // that left active results (expired, disabled, unpublished, its shop disabled) or another shop's id stays out.
+        activeByIds: db.prepare(`SELECT c.* FROM coupons c JOIN coupon_merchants m ON m.id = c.merchant_id WHERE c.merchant_id = @merchant AND c.id = ANY(@ids) AND ${ACTIVE_SQL}
+                                 ORDER BY ${ACTIVE_ORDER}`),
         activeCount: db.prepare(`SELECT COUNT(*) AS n FROM coupons c JOIN coupon_merchants m ON m.id = c.merchant_id WHERE c.merchant_id = @merchant AND ${ACTIVE_SQL}`),
         activeCounts: db.prepare(`SELECT c.merchant_id, COUNT(*) AS n FROM coupons c JOIN coupon_merchants m ON m.id = c.merchant_id WHERE c.merchant_id = ANY(@merchants) AND ${ACTIVE_SQL} GROUP BY c.merchant_id`),
         recentlyEnded: db.prepare(`SELECT c.* FROM coupons c JOIN coupon_merchants m ON m.id = c.merchant_id
@@ -569,10 +580,40 @@ function createCoupons({ store, merchants, publication, outbox = null }) {
     }
 
     /**
-     * The public view of a code. Never includes who submitted or reported it.
+     * What a shop's store page shows, chosen and read at one instant `now` under ACTIVE_SQL throughout. isDeal is the
+     * one rule that tells a product deal from a code for the whole shop (render/pages.js isProductDeal), applied to the
+     * index and again to each row read. The codes for the whole shop are chosen on their own, so a shop's product
+     * deals, however many and however new, never push one out; then the leading product deals fill the rest of the
+     * `limit` (the best code and the About tab read them), and `page` picks one page of `pageSize` product deals.
+     * counts are the codes and product deals in active results; a row that left them between the index and its read
+     * is neither shown nor counted.
      */
-    async function view(c, { merchant = null } = {}) {
-        const now = store.now();
+    async function storeSelection(merchantId, { isDeal, now = store.now(), page = 1, pageSize = 20, limit = 200 }) {
+        const index = await q.activeIndex.all({ merchant: merchantId, now });
+        const codeIds = [], dealIds = [], kind = new Map();
+        for (const r of index) { const deal = Boolean(isDeal(r)); kind.set(r.id, deal); (deal ? dealIds : codeIds).push(r.id); }
+        const pages = Math.max(1, Math.ceil(dealIds.length / pageSize));
+        const at = Math.min(pages, Math.max(1, Math.floor(Number(page)) || 1));
+        const leadCodeIds = codeIds.slice(0, limit);
+        const leadDealIds = dealIds.slice(0, Math.max(0, limit - leadCodeIds.length));
+        const pageIds = dealIds.slice((at - 1) * pageSize, at * pageSize);
+        const wanted = [...new Set([...leadCodeIds, ...leadDealIds, ...pageIds])];
+        const rows = wanted.length ? await q.activeByIds.all({ merchant: merchantId, ids: wanted, now }) : [];
+        const byId = new Map(rows.map((c) => [c.id, c]));
+        const gone = new Set(wanted.filter((id) => !byId.has(id) || Boolean(isDeal(byId.get(id))) !== kind.get(id)));
+        const pick = (ids) => ids.filter((id) => !gone.has(id)).map((id) => byId.get(id));
+        return {
+            now, page: at, pages,
+            codes: pick(leadCodeIds), deals: pick(leadDealIds), pageDeals: pick(pageIds),
+            counts: { codes: codeIds.filter((id) => !gone.has(id)).length, deals: dealIds.filter((id) => !gone.has(id)).length },
+        };
+    }
+
+    /**
+     * The public view of a code. Never includes who submitted or reported it. `now` is the instant the caller chose
+     * the code at, so its active flag agrees with that choice.
+     */
+    async function view(c, { merchant = null, now = store.now() } = {}) {
         const m = merchant || await merchants.byId(c.merchant_id);
         const sources = (await q.sources.all(c.id)).filter((s) => !s.removed_at);
         const iso = (t) => (t == null ? null : new Date(t).toISOString());
@@ -619,7 +660,8 @@ function createCoupons({ store, merchants, publication, outbox = null }) {
         history: async (id) => await q.historyFor.all(id),
         reportWeeks, merchantWeeks,
         active: async (merchantId) => await q.active.all({ merchant: merchantId, now: store.now() }),
-        recentlyEnded: async (merchantId) => await q.recentlyEnded.all({ merchant: merchantId, now: store.now() }),
+        storeSelection,
+        recentlyEnded: async (merchantId, now = store.now()) => await q.recentlyEnded.all({ merchant: merchantId, now }),
         recentActive: async (limit = 30) => await q.recentActive.all({ now: store.now(), limit }),
         endingSoon: async (withinMs, limit = 8) => await q.endingSoon.all({ now: store.now(), until: store.now() + withinMs, limit }),
         reportedWorking: async (limit = 8) => await q.reportedWorking.all({ now: store.now(), limit }),

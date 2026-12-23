@@ -31,8 +31,17 @@ function bestCardCode(html) {
     return m ? m[1] : null;
 }
 
+/**
+ * The app's clock (test/helpers/boot.js makeClock), which can also tick: while it ticks, every read of it is a
+ * millisecond after the one before, the way a real clock moves on while a request is answered.
+ */
+function tickingClock(start = Date.parse('2026-09-22T12:00:00Z')) {
+    let at = start, ticking = false;
+    return { now: () => (ticking ? at++ : at), advance: (ms) => { at += ms; return at; }, set: (v) => { at = v; }, tick: (on) => { ticking = on; } };
+}
+
 (async () => {
-    const t = await boot();
+    const t = await boot({ clock: tickingClock() });
     const alice = t.network.addUser('alice');
 
     await check('the best code is the one with the most evidence of working', async () => {
@@ -194,15 +203,96 @@ function bestCardCode(html) {
         assert.match(first.text, /IntersectionObserver/, 'and the slim bar follows it there too');
         assert.doesNotMatch(first.text, /Validity unknown/, 'an unreported deal says "No reports yet" too');
         assert.strictEqual((first.text.match(/One product/g) || []).length, 20, 'the first page shows twenty');
-        assert.match(first.text, /href="\/m\/[^"]+\?tab=deals&amp;deals=25">Show 5 more/, 'and a link to the rest');
+        assert.match(first.text, /1–20 of 25/, 'where this page is');
+        assert.match(first.text, /href="\/m\/[^"]+\?tab=deals&amp;page=2" rel="next">Next 5</, 'and a link to the rest');
         const landing = await t.get('/m/' + shop.slug);
         assert.match(landing.text, /aria-current="page"><span>Product deals/, 'the store opens on Product deals');
         assert.match(landing.text, /id="cpn-best-card"/, 'and the best code is still first');
-        const all = await t.get('/m/' + shop.slug + '?tab=deals&deals=25');
-        assert.strictEqual((all.text.match(/One product/g) || []).length, 25, 'the link shows them all');
-        assert.doesNotMatch(all.text, /Show \d+ more/, 'with nothing left to show, no link');
-        const silly = await t.get('/m/' + shop.slug + '?tab=deals&deals=-4');
+        const rest = await t.get('/m/' + shop.slug + '?tab=deals&page=2');
+        assert.strictEqual((rest.text.match(/One product/g) || []).length, 5, 'the link shows the rest');
+        assert.match(rest.text, /21–25 of 25/);
+        assert.doesNotMatch(rest.text, /rel="next"/, 'with nothing left to show, no next link');
+        assert.match(rest.text, /href="\/m\/[^"]+\?tab=deals" rel="prev">Previous 20</, 'and a way back');
+        const silly = await t.get('/m/' + shop.slug + '?tab=deals&page=-4');
         assert.strictEqual((silly.text.match(/One product/g) || []).length, 20, 'a nonsense count falls back to a page');
+    });
+
+    await check('a shop with more than 200 product deals counts them all and reaches the last one', async () => {
+        // The store page read a shop's first 200 codes and nothing more: the 201st was on no page, and the counts stopped at 200.
+        const shop = await t.merchant({ name: 'Big Shop', host: 'big-shop.com' });
+        const m = await t.ctx.store.db.prepare('SELECT id FROM coupon_merchants WHERE slug = ?').get(shop.slug);
+        const at = t.ctx.store.now() - 1000000;
+        for (let i = 0; i < 230; i++) {
+            await t.ctx.store.db.prepare(`INSERT INTO coupons (id, merchant_id, code, code_key, title, origin, created_at, updated_at)
+                VALUES (?, ?, ?, ?, ?, 'staff', ?, ?)`).run('cpn_big' + String(i).padStart(3, '0'), m.id, 'BIG' + i, 'BIG' + i, 'Lamp ' + i + ' for $' + (20 + i), at - i, at - i);
+        }
+        const first = await t.get('/m/' + shop.slug + '?tab=deals');
+        assert.strictEqual(first.status, 200);
+        assert.match(first.text, /230 codes/, 'the head counts every code');
+        assert.match(first.text, /1–20 of 230/, 'and the pages count every product deal');
+        const last = await t.get('/m/' + shop.slug + '?tab=deals&page=12');
+        assert.match(last.text, /221–230 of 230/, 'the last page is there');
+        assert.match(last.text, />BIG229</, 'with the oldest deal on it');
+        assert.doesNotMatch(last.text, /id="cpn-best-card"/, 'the best code leads the first page only');
+        const past = await t.get('/m/' + shop.slug + '?tab=deals&page=99');
+        assert.match(past.text, /221–230 of 230/, 'a page past the end shows the last one');
+    });
+
+    await check('a code for the whole shop shows however many newer product deals the shop has', async () => {
+        // The page read the shop's 200 newest codes and split them: with 230 newer product deals, its one code for
+        // the whole shop was in none of them, and the page said "231 codes" over "No codes for wide-shop.com".
+        const shop = await t.merchant({ name: 'Wide Shop', host: 'wide-shop.com' });
+        const m = await t.ctx.store.db.prepare('SELECT id FROM coupon_merchants WHERE slug = ?').get(shop.slug);
+        const at = t.ctx.store.now() - 1000000;
+        const add = (id, code, title, created) => t.ctx.store.db.prepare(`INSERT INTO coupons (id, merchant_id, code, code_key, title, origin, created_at, updated_at)
+            VALUES (?, ?, ?, ?, ?, 'staff', ?, ?)`).run(id, m.id, code, code, title, created, created);
+        await add('cpn_wideall', 'WIDE10', '10% off everything', at - 500000);
+        for (let i = 0; i < 230; i++) await add('cpn_wide' + String(i).padStart(3, '0'), 'WD' + i, 'Chair ' + i + ' for $' + (40 + i), at - i);
+        const page = await t.get('/m/' + shop.slug);
+        assert.strictEqual(page.status, 200);
+        assert.match(page.text, /\b231 codes\b/, 'the head counts every code');
+        assert.match(page.text, /aria-current="page"><span>Codes/, 'the store opens on Codes');
+        assert.strictEqual(bestCardCode(page.text), 'WIDE10', 'and leads with its code for the whole shop');
+        assert.doesNotMatch(page.text, /No codes for/, 'never "No codes" under "231 codes"');
+        const deals = await t.get('/m/' + shop.slug + '?tab=deals&page=12');
+        assert.match(deals.text, /221–230 of 230/, 'the product deals are all still reachable');
+        assert.strictEqual((deals.text.match(/One product/g) || []).length, 10, 'ten product deals on the last page, the code for the whole shop not among them');
+        const about = await t.get('/m/' + shop.slug + '?tab=about');
+        assert.match(about.text, /<code>WIDE10<\/code> — 10% off everything/, 'the About tab has its facts');
+    });
+
+    await check('the store page chooses, reads, counts and labels its codes at one instant', async () => {
+        // The page read its codes, its index of codes and the codes that ended at different moments, and read each
+        // shown code back by id without the active rules: a code expiring while the page was being made could be
+        // shown as active but not counted, or shown both as active and under Expired.
+        const shop = await t.merchant({ name: 'Edge Shop', host: 'edge-shop.com' });
+        const m = await t.ctx.store.db.prepare('SELECT id FROM coupon_merchants WHERE slug = ?').get(shop.slug);
+        const start = t.ctx.store.now();
+        const ends = start + 3600000;
+        await t.ctx.store.db.prepare(`INSERT INTO coupons (id, merchant_id, code, code_key, title, origin, expires_at, expires_precision, expiry_basis, created_at, updated_at)
+            VALUES ('cpn_edge', ?, 'EDGE10', 'EDGE10', '10% off everything', 'staff', ?, 'instant', 'staff', ?, ?)`).run(m.id, ends, start - 2000, start - 2000);
+        for (let i = 0; i < 2; i++) {
+            await t.ctx.store.db.prepare(`INSERT INTO coupons (id, merchant_id, code, code_key, title, origin, created_at, updated_at)
+                VALUES (?, ?, ?, ?, ?, 'staff', ?, ?)`).run('cpn_edgemug' + i, m.id, 'MUG' + i, 'MUG' + i, 'Mug ' + i + ' for $' + (5 + i), start - 3000 - i, start - 3000 - i);
+        }
+        let sawActive = false, sawEnded = false;
+        try {
+            // The request starts 0 to 80 ms before the code's expiry, and the clock moves on with every read of it.
+            for (let k = 0; k <= 80; k++) {
+                t.clock.set(ends - k);
+                t.clock.tick(true);
+                const r = await t.get('/m/' + shop.slug + '?tab=codes&k=' + k);
+                t.clock.tick(false);
+                assert.strictEqual(r.status, 200);
+                const shown = bestCardCode(r.text) === 'EDGE10';
+                const counted = /\b3 codes\b/.test(r.text);
+                const ended = r.text.includes('<code>EDGE10</code>');
+                assert.strictEqual(counted, shown, `${k} ms before its expiry: the code is counted exactly when it is shown`);
+                assert.strictEqual(ended, !shown, `${k} ms before its expiry: the code is either active or ended, never both or neither`);
+                if (shown) sawActive = true; else sawEnded = true;
+            }
+        } finally { t.clock.tick(false); t.clock.set(start); }
+        assert.ok(sawActive && sawEnded, 'the requests saw the code both before and after its expiry');
     });
 
     await t.close();

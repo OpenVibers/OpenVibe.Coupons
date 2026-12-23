@@ -287,14 +287,20 @@ function createPublicRoutes(ctx) {
         const m = await visibleMerchant(req, res);
         if (!m) return;
         const now = store.now();
-        const active = await Promise.all((await coupons.active(m.id)).map(async (c) => await coupons.view(c, { merchant: m })));
         // The codes for the whole shop and the codes for one product are two tabs, and one tab opens at a time
-        // (?tab=codes|deals|about). The recently ended codes are only read for Codes, where they fold.
-        const codes = active.filter((v) => !pages.isProductDeal(v));
-        const deals = active.filter(pages.isProductDeal);
-        const tab = pages.shopTab(req.query, active);
-        const ended = tab === 'codes' ? await Promise.all((await coupons.recentlyEnded(m.id)).map(async (c) => await coupons.view(c, { merchant: m }))) : [];
-        const decision = publication.merchantDecision(m, active.length);
+        // (?tab=codes|deals|about). Every code shown is chosen, read and labelled at this one instant under the same
+        // rules (coupons.storeSelection): the codes for the whole shop on their own, so no number of newer product
+        // deals hides one; the product deals a page of twenty at a time, every one reachable; the counts true.
+        const sel = await coupons.storeSelection(m.id, { isDeal: pages.isProductDeal, now, page: req.query.page, pageSize: shop.DEALS_PAGE });
+        const viewAll = async (list) => await Promise.all(list.map(async (c) => await coupons.view(c, { merchant: m, now })));
+        const codes = await viewAll(sel.codes);
+        const deals = await viewAll(sel.deals);
+        const total = sel.counts.codes + sel.counts.deals;
+        const tab = pages.shopTab(req.query, [...codes, ...deals]);
+        const dealsPage = sel.page;
+        const dealsItems = tab === 'deals' ? await viewAll(sel.pageDeals) : [];
+        const ended = tab === 'codes' ? await viewAll(await coupons.recentlyEnded(m.id, now)) : [];
+        const decision = publication.merchantDecision(m, total);
         const flashMsg = FLASH[req.query.done] || null;
         // The success chart summarises every code of the shop: it sits under the codes and the product deals.
         const success = tab === 'about' ? null : await coupons.merchantWeeks(m.id);
@@ -305,7 +311,7 @@ function createPublicRoutes(ctx) {
         const price = tab === 'about' ? await ctx.facts.latestPrice(domains[0] && domains[0].host) : null;
         send(req, res, 200, {
             title: `${m.name} coupon codes`,
-            description: active.length ? `${active.length} active code${active.length === 1 ? '' : 's'} for ${m.name}, with restrictions, expiry and people's reports.` : `No active codes for ${m.name} right now.`,
+            description: total ? `${total} active code${total === 1 ? '' : 's'} for ${m.name}, with restrictions, expiry and people's reports.` : `No active codes for ${m.name} right now.`,
             decision, canonical: publication.merchantUrl(m), jsonLd: jsonLd(m, null),
             feeds: [{ type: 'rss', href: `/m/${m.slug}/feed.xml`, title: `${m.name} codes (RSS)` }],
             chart: true,
@@ -315,8 +321,8 @@ function createPublicRoutes(ctx) {
             body: shop.storePage({
                 m, domains, hints: await coupons.merchantHints(m.id), codes, deals, ended, reportsThisWeek, price,
                 now, windowDays: confidence.WINDOW_DAYS,
-                viewer: req.viewer, csrf: csrf(req), back: `/m/${m.slug}${tab === 'codes' ? '' : `?tab=${tab}`}`, flashMsg, tab, success,
-                dealsShown: Math.min(500, Math.max(0, Math.floor(Number(req.query.deals)) || 0)),
+                viewer: req.viewer, csrf: csrf(req), back: `/m/${m.slug}${tab === 'codes' ? '' : `?tab=${tab}`}${tab === 'deals' && dealsPage > 1 ? `&page=${dealsPage}` : ''}`, flashMsg, tab, success,
+                counts: sel.counts, dealsItems, dealsPage,
                 watching: await watches.isWatching(req.viewer.subject, m),
             }),
         }, { cacheable: !flashMsg });

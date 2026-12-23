@@ -293,7 +293,10 @@ ${facts}</section>` : h`<section class="ovk-section"><h2>Quick facts</h2><p clas
 // Product deals show a page at a time (2026-10-31: Amazon's 200 made its store page 62 phone screens long).
 const DEALS_PAGE = 20;
 
-function storePage({ m, domains, hints, codes, deals, ended, reportsThisWeek, price, now, windowDays, viewer, csrf, watching, back, flashMsg, tab = 'codes', success = null, dealsShown = DEALS_PAGE }) {
+function storePage({ m, domains, hints, codes, deals, ended, reportsThisWeek, price, now, windowDays, viewer, csrf, watching, back, flashMsg, tab = 'codes', success = null, counts = null, dealsItems = null, dealsPage = 1 }) {
+    // The true counts (the route's index of every active code), else what was read.
+    const nCodes = counts ? counts.codes : codes.length;
+    const nDeals = counts ? counts.deals : deals.length;
     const base = `/m/${m.slug}`;
     const host = (domains[0] && domains[0].host) || (m.homepage_url ? hostOf(m.homepage_url) : m.name);
     const all = [...codes, ...deals];
@@ -303,8 +306,8 @@ function storePage({ m, domains, hints, codes, deals, ended, reportsThisWeek, pr
 
     // The tabs: a count only when there is something to count, so no tab ever reads "Codes 0".
     const tabs = kit.tabs({ base, active: tab, label: `${m.name} sections`, items: [
-        { key: 'codes', label: 'Codes', count: codes.length ? String(codes.length) : null },
-        { key: 'deals', label: 'Product deals', count: deals.length ? String(deals.length) : null },
+        { key: 'codes', label: 'Codes', count: nCodes ? String(nCodes) : null },
+        { key: 'deals', label: 'Product deals', count: nDeals ? String(nDeals) : null },
         { key: 'about', label: 'About' },
     ] });
 
@@ -313,7 +316,7 @@ function storePage({ m, domains, hints, codes, deals, ended, reportsThisWeek, pr
         : '';
     const head = kit.head({
         titleHtml: `<span class="cpn-shop-title">${k(kit.mark({ name: m.name, square: true }))}<span class="cpn-shop-name">${esc(m.name)}</span></span>`,
-        subHtml: `${m.homepage_url ? `<a href="${esc(m.homepage_url)}" rel="nofollow noopener">${esc(host)}</a>` : `<span class="cpn-shop-name">${esc(host)}</span>`}<span class="cpn-muted cpn-counts">${codes.length + deals.length ? `${String(codes.length + deals.length)} code${codes.length + deals.length === 1 ? '' : 's'}${reportsThisWeek ? ` · ${String(reportsThisWeek)} report${reportsThisWeek === 1 ? '' : 's'} this week` : ''}` : 'no codes yet'}</span>`,
+        subHtml: `${m.homepage_url ? `<a href="${esc(m.homepage_url)}" rel="nofollow noopener">${esc(host)}</a>` : `<span class="cpn-shop-name">${esc(host)}</span>`}<span class="cpn-muted cpn-counts">${nCodes + nDeals ? `${String(nCodes + nDeals)} code${nCodes + nDeals === 1 ? '' : 's'}${reportsThisWeek ? ` · ${String(reportsThisWeek)} report${reportsThisWeek === 1 ? '' : 's'} this week` : ''}` : 'no codes yet'}</span>`,
         back: { href: '/', label: 'All shops' },
         actions: [watchForm, kit.iconButton({ href: `/submit?merchant=${encodeURIComponent(m.slug)}`, icon: 'plus', label: `Submit a code for ${m.name}` }),
             kit.more({ label: 'More', items: [{ href: '/about', label: 'How codes are labelled', icon: 'help' }, { href: `${base}/feed.xml`, label: 'RSS feed', icon: 'link' }, { href: `${base}.json`, label: 'As JSON', icon: 'code' }] })],
@@ -322,17 +325,27 @@ function storePage({ m, domains, hints, codes, deals, ended, reportsThisWeek, pr
 
     const flashMsgHtml = flashMsg ? h`<p class="notice" role="status">${flashMsg}</p>` : '';
 
-    const shown = Math.max(DEALS_PAGE, Math.min(deals.length, Math.floor(Number(dealsShown)) || DEALS_PAGE));
+    const page = dealsItems ? dealsPage : 1;
+    const items = dealsItems || deals.slice(0, DEALS_PAGE);
+    const from = (page - 1) * DEALS_PAGE;
     let body;
     if (tab === 'about') {
         body = h`${aboutTab({ m, domains, hints, codes: all, price, now, windowDays })}`;
     } else if (tab === 'deals') {
         // A shop with only product deals (Amazon, for one) opens on this tab, so it leads with its best code here:
         // the same card the Codes tab shows first, with the reports it has.
-        body = h`${!codes.length && best ? bestCard(best, { now, windowDays, csrf, back, shop: m.name }) : ''}
+        // Twenty a page, every one reachable (2026-10-31: Amazon's made its store page 62 phone screens long; the
+        // first 200 were then all there was). Each page is its own link, so it also works without JavaScript.
+        // The pager wears the vote row's and the Details fold's rules (a wrapping row under a rule line): one CSS line
+        // of its own keeps the home page inside its CSS budget (test/perf-budget.test.js).
+        const pageHref = (n) => `${base}?tab=deals${n > 1 ? `&page=${n}` : ''}`;
+        const next = Math.min(DEALS_PAGE, nDeals - from - items.length);
+        body = h`${!nCodes && best && page === 1 ? bestCard(best, { now, windowDays, csrf, back, shop: m.name }) : ''}
 <p class="ovk-note cpn-lede">Codes that take money off one product, as the source posted them.</p>
-${deals.length ? h`${deals.slice(0, shown).map((v) => couponCard(v, { viewer, csrf, back, link: true, shopUrl: m.homepage_url, now, shop: m.name }))}
-${shown < deals.length ? h`<p class="cpn-more"><a class="ovk-btn ovk-btn--quiet" href="${base}?tab=deals&amp;deals=${String(Math.min(deals.length, shown + DEALS_PAGE))}">Show ${String(Math.min(DEALS_PAGE, deals.length - shown))} more <span class="cpn-muted">(${String(shown)} of ${String(deals.length)})</span></a></p>` : ''}` : h`<p class="empty">No product deals for ${m.name} right now.</p>`}
+${items.length ? h`${items.map((v) => couponCard(v, { viewer, csrf, back, link: true, shopUrl: m.homepage_url, now, shop: m.name }))}
+${nDeals > DEALS_PAGE ? h`<nav class="cpn-report cpn-more cpn-pages" aria-label="Product deal pages"><span>${String(from + 1)}–${String(from + items.length)} of ${String(nDeals)}</span>
+${page > 1 ? h`<a class="ovk-btn ovk-btn--quiet" href="${pageHref(page - 1)}" rel="prev">Previous ${String(DEALS_PAGE)}</a>` : ''}
+${next > 0 ? h`<a class="ovk-btn ovk-btn--quiet" href="${pageHref(page + 1)}" rel="next">Next ${String(next)}</a>` : ''}</nav>` : ''}` : h`<p class="empty">No product deals for ${m.name} right now.</p>`}
 ${merchantTrend(success, m.name)}`;
     } else if (!codes.length) {
         // A shop with no codes says so, and offers the watch that tells us when one appears.
@@ -340,7 +353,7 @@ ${merchantTrend(success, m.name)}`;
 <p class="cpn-empty-line">No codes for ${host} right now</p>
 <p class="ovk-note">When someone reports a code that works here, it appears on this page — and, if you watch this shop, in your OpenVibe notifications.</p>
 ${watchLink({ m, csrf, signedIn, watching, base })}
-${deals.length ? h`<p class="ovk-note">${String(deals.length)} product deal${deals.length === 1 ? '' : 's'} <a href="${base}?tab=deals">in Product deals</a>.</p>` : ''}
+${nDeals ? h`<p class="ovk-note">${String(nDeals)} product deal${nDeals === 1 ? '' : 's'} <a href="${base}?tab=deals">in Product deals</a>.</p>` : ''}
 </section>
 ${ended.length ? k(kit.fold({ title: 'Expired', meta: String(ended.length), body: String(kit.list(ended.map(endedRow))) })) : ''}`;
     } else {
@@ -378,4 +391,4 @@ function watchLink({ m, csrf, signedIn, watching, base }) {
     return h`<p class="ovk-note"><a class="ovk-btn ovk-btn--primary" href="/auth/login?next=${encodeURIComponent(base)}">Tell me when one appears</a></p>`;
 }
 
-module.exports = { storePage, sourceOf, restrictionText, STICKY_SCRIPT, statusText, lastReport, lastWorked, expiryOf, byEvidence, workedShare, tally, MIN_REPORTS };
+module.exports = { storePage, DEALS_PAGE, sourceOf, restrictionText, STICKY_SCRIPT, statusText, lastReport, lastWorked, expiryOf, byEvidence, workedShare, tally, MIN_REPORTS };
