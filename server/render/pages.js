@@ -455,7 +455,8 @@ ${installs.length ? h`<table class="installs"><thead><tr><th>Name</th><th>Token<
 
 const COMPANION_RELEASE = 'https://github.com/OpenVibers/OpenVibe.Extensions/releases/latest';
 const COMPANION_SOURCE = 'https://github.com/OpenVibers/OpenVibe.Extensions/tree/main/browser';
-// The Companion release this notice describes, and its host permissions (browser/manifest.json), each with why.
+// The Companion release this notice describes, and every origin its code sends to, each with why: the host permissions
+// (browser/manifest.json) and openvibe.run, where lib/network-api.js sends sign-in approvals (config RUN_ORIGIN).
 // When a release changes what it asks for or where it sends, change these and the notice with it.
 const COMPANION_VERSION = '0.9.2';
 const COMPANION_ORIGINS = [
@@ -465,6 +466,7 @@ const COMPANION_ORIGINS = [
     ['openvibe.codes', 'your own agent view'],
     ['openvibe.locker', 'your saved logins'],
     ['openvibe.email', 'email masks'],
+    ['openvibe.run', 'approving a sign-in on another computer of yours'],
 ];
 
 /**
@@ -475,12 +477,12 @@ function companion() {
     return h`<h2 id="privacy">What it can see, and what it sends</h2>
 <p>This is the Companion's privacy notice. It describes the Companion ${COMPANION_VERSION} as its code works, from <a href="${COMPANION_SOURCE}">its source</a>.</p>
 <ul>
-<li><strong>Permissions:</strong> the active tab, only after you click the Companion (<code>activeTab</code>); running its own packaged code in that tab when you press a button (<code>scripting</code>); its own storage (<code>storage</code>); your OpenVibe sign-in (<code>identity</code>); a timer that locks Locker after 15 idle minutes (<code>alarms</code>); copying a password you asked for (<code>clipboardWrite</code>); and in Chrome only, a hidden page that clears that copy after 30 seconds (<code>offscreen</code>) and the side panel (<code>sidePanel</code>). It cannot see your other tabs, your history or your cookies, and it puts nothing into the pages you visit on its own.</li>
+<li><strong>Permissions:</strong> the active tab, only after you click the Companion (<code>activeTab</code>); running its own packaged code in that tab (<code>scripting</code>): when you open the Companion on a tab it puts its “Use a mask” button into that tab's email fields, and its other code runs there only when you press that code's button; its own storage (<code>storage</code>); your OpenVibe sign-in (<code>identity</code>); a timer that locks Locker after 15 idle minutes (<code>alarms</code>); copying a password you asked for (<code>clipboardWrite</code>); and in Chrome only, a hidden page that clears that copy after 30 seconds (<code>offscreen</code>) and the side panel (<code>sidePanel</code>). It cannot see your other tabs, your history or your cookies, and it touches no tab you have not opened it on.</li>
 <li><strong>It talks only to OpenVibe:</strong> ${COMPANION_ORIGINS.map(([host, why], i) => h`${i ? '; ' : ''}<code>${host}</code> (${why})`)}. The side panel shows your own agent stream from <code>openvibe.live</code>.</li>
 <li><strong>Sent to OpenVibe.Coupons:</strong> the tab's hostname when you open it (for example <code>shop.example</code>), and a worked or did not work report when you have connected it and say so. Never the page's address, your cookies or your OpenVibe sign-in.</li>
-<li><strong>Sent only if you sign in:</strong> your sign-in goes with the side panel's requests to OpenVibe.Network, OpenVibe.Chat and OpenVibe.Codes. Locker logins are encrypted in your browser before they are saved, and a login is typed only into the exact site it was saved for, when you press Fill. An email mask is made only when you press for one.</li>
-<li><strong>Read from the page:</strong> the tab's address and title when you open it; the checkout page's coupon box, Apply button and total only when you press “Try these codes on this page”; a review site's rating only when you press “Save its rating to OpenVibe Reviews”; a rental's price, city and bedrooms only when you press “Keep on my Rent board” or “Check the rent”. A button that hands the page to OpenVibe.Rent, OpenVibe.Watch, OpenVibe.Food or OpenVibe.Reviews opens a tab you see, with the page's address (tracking removed) and title in it. Nothing else read from the page leaves your browser.</li>
-<li><strong>Stored on this device:</strong> the optional connection token; if you sign in, a short sign-in token kept in memory and a refresh token kept on this device, never synced; unlocked Locker keys only in memory, gone when you lock, after 15 idle minutes or when the browser closes. Sign out ends the sign-in at OpenVibe.Network.</li>
+<li><strong>Sent only if you sign in:</strong> your sign-in goes with the requests to <code>openvibe.network</code>, <code>openvibe.chat</code> and <code>openvibe.codes</code> (the side panel), <code>openvibe.locker</code> (Locker), <code>openvibe.email</code> (email masks) and <code>openvibe.run</code> (sign-in approvals). Locker logins are encrypted in your browser before they are saved, and a login is typed only into the exact site it was saved for, when you press Fill; when you approve a sign-in on another computer of yours, the login goes to it through <code>openvibe.run</code>, sealed to that computer's key. An email mask is made only when you press for one, and then the site's name (its hostname without <code>www.</code>) goes to <code>openvibe.email</code> as the new mask's label.</li>
+<li><strong>Read from the page:</strong> the tab's address and title when you open it; the checkout page's coupon box, Apply button and total only when you press “Try these codes on this page”; a review site's rating only when you press “Save its rating to OpenVibe Reviews”; a rental's price, city and bedrooms only when you press “Keep on my Rent board” or “Check the rent”; in a tab you opened it on, the form around an email field you click into (its words, its button and how many password boxes it has), to tell a sign-up from a sign-in or a newsletter, which stays in your browser. A button that hands the page to OpenVibe.Rent, OpenVibe.Watch, OpenVibe.Food or OpenVibe.Reviews opens a tab you see, with the page's address (tracking removed) and title in it. Nothing else read from the page leaves your browser.</li>
+<li><strong>Stored on this device:</strong> the optional connection token; if you sign in, a short sign-in token kept in memory and a refresh token and your account's id, username and name kept on this device, never synced; the sites you turned masks off for; unlocked Locker keys only in memory, gone when you lock, after 15 idle minutes or when the browser closes. Sign out ends the sign-in at OpenVibe.Network.</li>
 </ul>
 <h2 id="install">Install it</h2>
 <p>It is not in the browser stores yet, so it installs from its release file:</p>
