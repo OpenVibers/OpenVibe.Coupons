@@ -165,8 +165,14 @@ function createApi(ctx) {
         const m = await activeMerchant(req.params.id);
         publicCache(res);
         const { offset, limit } = pageQuery(req.query);
-        const { rows, total, left_out } = await coupons.activeOfMerchant(m.id, { offset, limit, extension: fromExtension(req) });
-        const served = await Promise.all(rows.map(async (c) => await coupons.view(c, { merchant: m })));
+        const extension = fromExtension(req);
+        const page = await coupons.activeOfMerchant(m.id, { offset, limit, extension });
+        const views = await Promise.all(page.rows.map(async (c) => await coupons.view(c, { merchant: m })));
+        // The page was chosen before each view read its code's sources again: a source that forbids extensions and
+        // arrived in between still keeps the code out, and it counts as held back, not as one this caller may get.
+        const served = extension ? views.filter((v) => !v.extension_excluded) : views;
+        const late = views.length - served.length;
+        const total = page.total - late, left_out = page.left_out + late;
         return {
             merchant: await merchantView(m, req, { activeCodes: total }),
             coupons: served,

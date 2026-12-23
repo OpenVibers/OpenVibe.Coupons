@@ -117,6 +117,53 @@ const EXT = { origin: 'chrome-extension://abcdefghijklmnopabcdefghijklmnop' };
         assert.deepStrictEqual(site.filter((id) => allowed.has(id)), ext);
     });
 
+    await check('a code whose source changes after the page is read and before it is sent never reaches an extension', async () => {
+        // The page is chosen in one statement, and each code's view reads its sources again afterwards. A DealNews
+        // source attached in between (an import of the same code) must keep the code out of the extension's answer,
+        // and the counts say it was held back.
+        const real = t.ctx.coupons.activeOfMerchant;
+        let late = null;
+        t.ctx.coupons.activeOfMerchant = async (...args) => {
+            const got = await real(...args);
+            if (!late && got.rows.length) {
+                late = got.rows[0].id;
+                await source.run(late, 'source', 0, 'dealnews-coupon-codes', null, now - 5);
+            }
+            return got;
+        };
+        try {
+            const page = await read('?limit=10', EXT);
+            assert.ok(late, 'the page had a code to change');
+            assert.ok(!page.coupons.some((c) => c.id === late), `${late} reached the extension after its source forbade it`);
+            assert.ok(page.coupons.every((c) => c.extension_excluded === false));
+            assert.deepStrictEqual([page.coupons.length, page.total, page.left_out, page.merchant.active_codes], [9, MAY - 1, HELD + 1, MAY - 1]);
+            assert.strictEqual(page.next, `https://openvibe.coupons${url}?offset=10&limit=10`);
+        } finally {
+            t.ctx.coupons.activeOfMerchant = real;
+            await db.prepare('DELETE FROM coupon_sources WHERE coupon_id = ? AND source_key = ?').run(late, 'dealnews-coupon-codes');
+        }
+        const after = await read('?limit=10', EXT);
+        assert.deepStrictEqual([after.total, after.left_out], [MAY, HELD], 'the change was undone');
+    });
+
+    await check('a failed read is an error, never an empty page or a zero count', async () => {
+        const real = t.ctx.coupons.activeOfMerchant;
+        t.ctx.coupons.activeOfMerchant = async () => { throw new Error('database went away'); };
+        try {
+            for (const path of [url, '/api/v1/merchants/resolve?host=many-sources.com']) {
+                const r = await t.get(path, { headers: EXT });
+                assert.strictEqual(r.status, 500, `${path}: ${r.status} ${r.text}`);
+            }
+        } finally {
+            t.ctx.coupons.activeOfMerchant = real;
+        }
+    });
+
+    await check('two reads at once answer the same page', async () => {
+        const [a, b] = await Promise.all([read('?offset=50&limit=50', EXT), read('?offset=50&limit=50', EXT)]);
+        assert.deepStrictEqual(a, b);
+    });
+
     await check('values out of range read as the defaults', async () => {
         for (const q of ['?offset=-4', '?offset=abc', '?limit=0', '?limit=201', '?limit=x']) {
             const page = await read(q, EXT);
