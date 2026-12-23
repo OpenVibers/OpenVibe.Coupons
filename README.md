@@ -30,7 +30,7 @@ Four rules shape everything here:
 - **Expired codes leave active results predictably.** They leave at the instant their known
   expiry passes, in the API, pages, feeds, sitemaps and Search.
 - **A merchant page (or any page) can't obtain anyone's data.** Lookups return the same bytes to
-  every caller. The API ignores cookies. The extension holds no OpenVibe session.
+  every caller. The API ignores cookies. The extension never sends it an OpenVibe session.
 
 ## Owns
 
