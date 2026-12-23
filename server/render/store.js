@@ -336,12 +336,14 @@ function storePage({ m, domains, hints, codes, deals, ended, reportsThisWeek, pr
         // the same card the Codes tab shows first, with the reports it has.
         // Twenty a page, every one reachable (2026-10-31: Amazon's made its store page 62 phone screens long; the
         // first 200 were then all there was). Each page is its own link, so it also works without JavaScript.
+        // The pager wears the vote row's and the Details fold's rules (a wrapping row under a rule line): one CSS line
+        // of its own keeps the home page inside its CSS budget (test/perf-budget.test.js).
         const pageHref = (n) => `${base}?tab=deals${n > 1 ? `&page=${n}` : ''}`;
         const next = Math.min(DEALS_PAGE, nDeals - from - items.length);
         body = h`${!nCodes && best && page === 1 ? bestCard(best, { now, windowDays, csrf, back, shop: m.name }) : ''}
 <p class="ovk-note cpn-lede">Codes that take money off one product, as the source posted them.</p>
 ${items.length ? h`${items.map((v) => couponCard(v, { viewer, csrf, back, link: true, shopUrl: m.homepage_url, now, shop: m.name }))}
-${nDeals > DEALS_PAGE ? h`<nav class="cpn-pages" aria-label="Product deal pages"><span class="cpn-muted">${String(from + 1)}–${String(from + items.length)} of ${String(nDeals)}</span>
+${nDeals > DEALS_PAGE ? h`<nav class="cpn-report cpn-more cpn-pages" aria-label="Product deal pages"><span>${String(from + 1)}–${String(from + items.length)} of ${String(nDeals)}</span>
 ${page > 1 ? h`<a class="ovk-btn ovk-btn--quiet" href="${pageHref(page - 1)}" rel="prev">Previous ${String(DEALS_PAGE)}</a>` : ''}
 ${next > 0 ? h`<a class="ovk-btn ovk-btn--quiet" href="${pageHref(page + 1)}" rel="next">Next ${String(next)}</a>` : ''}</nav>` : ''}` : h`<p class="empty">No product deals for ${m.name} right now.</p>`}
 ${merchantTrend(success, m.name)}`;
