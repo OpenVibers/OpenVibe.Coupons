@@ -8,6 +8,7 @@
 delete process.env.NODE_USE_ENV_PROXY;
 process.env.NO_PROXY = '127.0.0.1,localhost';
 const assert = require('assert');
+const http = require('http');
 const { boot, check, done } = require('./helpers/boot');
 
 const BROWSER_LOW_MD = 'text/html,application/xhtml+xml,text/markdown;q=0.1,*/*;q=0.8';
@@ -57,6 +58,45 @@ const SIGN_OUT = /action="\/auth\/logout"|href="\/auth\/logout"|Sign out/i;
             assert.match(r.headers.get('content-type') || '', /^text\/markdown/, `${p} is Markdown`);
         }
         assert.strictEqual((await t.get('/no-such-page.md')).status, 404);
+    });
+
+    // /.well-known/search is the layer's own address, not a site page, and agent.json advertises it. The layer answers it
+    // whatever the Accept says, so the gate must not turn it into the site's 404: until this change a reader that listed
+    // Markdown anywhere reached it, and narrowing the gate to Markdown-first readers must not drop it.
+    await check('the search agent.json advertises answers whatever the Accept says', async () => {
+        const card = await t.get('/.well-known/agent.json');
+        assert.match(card.text, /"search":"https:\/\/openvibe\.coupons\/\.well-known\/search"/, 'agent.json names the search');
+        const asked = [];
+        const search = http.createServer((req, res) => {
+            asked.push(req.url);
+            res.setHeader('Content-Type', 'application/json');
+            res.end(JSON.stringify({ results: [{ url: 'https://openvibe.coupons/about', title: 'About', text: 'How codes are labelled', score: 0.9 }] }));
+        });
+        await new Promise((r) => search.listen(0, '127.0.0.1', r));
+        const was = process.env.SEARCH_INTERNAL_URL;
+        process.env.SEARCH_INTERNAL_URL = `http://127.0.0.1:${search.address().port}`;
+        try {
+            for (const accept of [BROWSER_LOW_MD, 'application/json, text/markdown;q=0.5', 'application/json', '*/*', MD_FIRST]) {
+                const before = asked.length;
+                const r = await t.get('/.well-known/search?q=labelled', { headers: { accept } });
+                assert.strictEqual(r.status, 200, `${accept}: the search answers (got ${r.status})`);
+                assert.match(r.headers.get('content-type') || '', /^text\/markdown/, `${accept}: the search's Markdown`);
+                assert.match(r.headers.get('cache-control') || '', /no-store/, `${accept}: never kept by a cache`);
+                assert.match(r.text, /openvibe\.coupons\/about/, `${accept}: the upstream's passage`);
+                assert.strictEqual(asked.length, before + 1, `${accept}: Search was asked once`);
+            }
+            // Only the exact address passes: a lookalike keeps the site's own answer, and Search is not asked.
+            const before = asked.length;
+            for (const p of ['/.well-known/searchx?q=labelled', '/.well-known/search/x?q=labelled']) {
+                const r = await t.get(p, { as: alice, headers: { accept: 'text/html' } });
+                assert.strictEqual(r.status, 404, `${p} is the site's 404`);
+                assert.doesNotMatch(r.headers.get('cache-control') || '', /public/, `${p} is not kept by shared caches`);
+            }
+            assert.strictEqual(asked.length, before, 'a lookalike never reaches Search');
+        } finally {
+            if (was === undefined) delete process.env.SEARCH_INTERNAL_URL; else process.env.SEARCH_INTERNAL_URL = was;
+            await new Promise((r) => search.close(r));
+        }
     });
 
     await t.close();

@@ -248,7 +248,8 @@ async function createApp(opts = {}) {
     // By Accept alone, only a reader that prefers Markdown to HTML goes there (the layer's own Express test): a browser
     // that lists text/markdown at a low q keeps its own page, signed in and private, not the public signed-out one.
     const agentLayer = require('openvibe-shared/agent-layer');
-    const discoveryCards = new Set(['/.well-known/agent.json', '/.well-known/mcp.json', '/.well-known/mcp']);
+    // /.well-known/search is the layer's own search (agent.json names it), not a site page: it answers whatever the Accept says.
+    const discoveryCards = new Set(['/.well-known/agent.json', '/.well-known/mcp.json', '/.well-known/mcp', '/.well-known/search']);
     const prefersMarkdown = (req) => Boolean(req.get('accept')) && req.accepts(['html', 'text/markdown']) === 'text/markdown';
     agentLayer.mount({ use: (mw) => app.use((req, res, next) => {
         const p = req.path || '';
