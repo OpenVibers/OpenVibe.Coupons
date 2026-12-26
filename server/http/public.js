@@ -62,7 +62,7 @@ function couponDescription(v, m) {
 }
 
 function createPublicRoutes(ctx) {
-    const { config, store, merchants, coupons, reports, watches, installs, publication, viewers, moderation, actorLimits } = ctx;
+    const { config, store, merchants, coupons, reports, watches, installs, publication, viewers, moderation, actorLimits, testSubjects } = ctx;
     const router = express.Router();
     const form = express.urlencoded({ extended: false, limit: '32kb' });
     router.use(viewers.pages());
@@ -409,8 +409,11 @@ function createPublicRoutes(ctx) {
             hint: b.hint,
         };
         const who = { actor: req.viewer.subject, kind: req.viewer.staff ? 'staff' : 'member', subject: req.viewer.subject };
+        const qa = who.subject && testSubjects
+            ? await testSubjects.identify(who.subject, { username: req.viewer.user && req.viewer.user.username })
+            : false;
         try {
-            const out = await ctx.submitCode(who, body, {});
+            const out = await ctx.submitCode(who, body, { qa });
             send(req, res, out.duplicate ? 200 : 201, { title: 'Submitted', decision: pageDecision('/submit', { indexable: false }), body: pages.submitted(out) });
         } catch (err) {
             if (!(err instanceof ApiError) && err.name !== 'HostError') throw err;

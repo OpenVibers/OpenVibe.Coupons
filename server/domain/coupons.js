@@ -159,18 +159,18 @@ function createCoupons({ store, merchants, publication, outbox = null }) {
         byId: db.prepare('SELECT * FROM coupons WHERE id = ?'),
         byKey: db.prepare('SELECT * FROM coupons WHERE merchant_id = ? AND code_key = ?'),
         insert: db.prepare(`INSERT INTO coupons (id, merchant_id, code, code_key, title, description, status, confidence, review_state, origin,
-                                                 expires_at, expires_precision, expiry_basis, created_by, created_at, updated_at)
+                                                 expires_at, expires_precision, expiry_basis, created_by, qa, created_at, updated_at)
                             VALUES (@id, @merchant_id, @code, @code_key, @title, @description, 'unknown', NULL, @review_state, @origin,
-                                    @expires_at, @expires_precision, @expiry_basis, @created_by, @now, @now)`),
+                                    @expires_at, @expires_precision, @expiry_basis, @created_by, (@qa::boolean OR EXISTS (SELECT 1 FROM test_subject WHERE subject = @created_by)), @now, @now)`),
         restrictionInsert: db.prepare('INSERT INTO coupon_restrictions (coupon_id, kind, value, amount_minor, currency, created_at) VALUES (@coupon_id, @kind, @value, @amount_minor, @currency, @now)'),
         restrictions: db.prepare('SELECT kind, value, amount_minor, currency FROM coupon_restrictions WHERE coupon_id = ? ORDER BY id'),
         hintInsert: db.prepare('INSERT INTO coupon_application_hints (merchant_id, coupon_id, text, created_by, created_at) VALUES (?, ?, ?, ?, ?)'),
         hints: db.prepare('SELECT id, coupon_id, text FROM coupon_application_hints WHERE merchant_id = ? AND (coupon_id IS NULL OR coupon_id = ?) ORDER BY coupon_id IS NOT NULL, id'),
         merchantHints: db.prepare('SELECT id, coupon_id, text FROM coupon_application_hints WHERE merchant_id = ? AND coupon_id IS NULL ORDER BY id'),
-        sourceInsert: db.prepare(`INSERT INTO coupon_sources (coupon_id, kind, evidence_url, merchant_evidence, sources_item_id, sources_item_rev, source_key, retrieved_at, ai_run_id, submitted_by, created_at)
-                                  VALUES (@coupon_id, @kind, @evidence_url, @merchant_evidence, @sources_item_id, @sources_item_rev, @source_key, @retrieved_at, @ai_run_id, @submitted_by, @now)`),
+        sourceInsert: db.prepare(`INSERT INTO coupon_sources (coupon_id, kind, evidence_url, merchant_evidence, sources_item_id, sources_item_rev, source_key, retrieved_at, ai_run_id, submitted_by, qa, created_at)
+                                  VALUES (@coupon_id, @kind, @evidence_url, @merchant_evidence, @sources_item_id, @sources_item_rev, @source_key, @retrieved_at, @ai_run_id, @submitted_by, (@qa::boolean OR EXISTS (SELECT 1 FROM test_subject WHERE subject = @submitted_by)), @now)`),
         sources: db.prepare('SELECT * FROM coupon_sources WHERE coupon_id = ? ORDER BY id'),
-        sameEvidence: db.prepare('SELECT 1 FROM coupon_sources WHERE coupon_id = ? AND evidence_url = ? AND removed_at IS NULL'),
+        sameEvidence: db.prepare('SELECT 1 FROM coupon_sources WHERE coupon_id = ? AND evidence_url = ? AND submitted_by = ? AND removed_at IS NULL LIMIT 1'),
         merchantEvidence: db.prepare('SELECT 1 FROM coupon_sources WHERE coupon_id = ? AND merchant_evidence = 1 AND removed_at IS NULL LIMIT 1'),
         submittedSince: db.prepare('SELECT COUNT(*) AS n FROM coupon_sources WHERE submitted_by = ? AND created_at > ?'),
         reportsFor: db.prepare('SELECT reporter_key, outcome, updated_at FROM coupon_validation_reports WHERE coupon_id = ? AND updated_at > ?'),
@@ -371,10 +371,10 @@ function createCoupons({ store, merchants, publication, outbox = null }) {
         return after;
     }
 
-    async function addSource(couponId, merchant, { kind, evidence_url = null, sources_item_id = null, sources_item_rev = null, source_key = null, retrieved_at = null, ai_run_id = null, submitted_by = null }) {
+    async function addSource(couponId, merchant, { kind, evidence_url = null, sources_item_id = null, sources_item_rev = null, source_key = null, retrieved_at = null, ai_run_id = null, submitted_by = null, qa = false }) {
         await q.sourceInsert.run({
             coupon_id: couponId, kind, evidence_url, merchant_evidence: evidence_url && await merchants.ownsUrl(merchant, evidence_url) ? 1 : 0,
-            sources_item_id, sources_item_rev, source_key, retrieved_at, ai_run_id, submitted_by, now: store.now(),
+            sources_item_id, sources_item_rev, source_key, retrieved_at, ai_run_id, submitted_by, qa, now: store.now(),
         });
     }
 
@@ -392,7 +392,7 @@ function createCoupons({ store, merchants, publication, outbox = null }) {
      * target: { merchant } (resolved by the caller)
      * → { coupon, merchant, duplicate, created }
      */
-    async function submit(who, merchant, input, { limits, traceparent } = {}) {
+    async function submit(who, merchant, input, { limits, traceparent, qa = false } = {}) {
         await checkSubmissionRate(who.actor, limits);
         return await store.tx(async () => {
             const existing = await q.byKey.get(merchant.id, input.code_key);
@@ -401,8 +401,11 @@ function createCoupons({ store, merchants, publication, outbox = null }) {
                 if (existing.status === 'expired' || (existing.expires_at != null && existing.expires_at <= store.now())) {
                     throw new ApiError(409, 'coupon.expired', 'this code is recorded as expired');
                 }
-                if (!input.evidence_url || !await q.sameEvidence.get(existing.id, input.evidence_url)) {
-                    await addSource(existing.id, merchant, { kind: who.kind, evidence_url: input.evidence_url, ai_run_id: input.ai_run_id, submitted_by: who.actor });
+                // Evidence can be shared by distinct contributors. Only the same contributor's retry is a no-op:
+                // one person may be classified as QA or erased later without discarding another's contribution.
+                const same = input.evidence_url ? await q.sameEvidence.get(existing.id, input.evidence_url, who.actor) : null;
+                if (!same) {
+                    await addSource(existing.id, merchant, { kind: who.kind, evidence_url: input.evidence_url, ai_run_id: input.ai_run_id, submitted_by: who.actor, qa });
                     await recompute(existing.id, { reason: 'evidence', actor: 'system', traceparent });
                 }
                 return { coupon: await get(existing.id), merchant, duplicate: true, created: false };
@@ -416,11 +419,11 @@ function createCoupons({ store, merchants, publication, outbox = null }) {
                 expires_at: input.expiry ? input.expiry.expires_at : null,
                 expires_precision: input.expiry ? input.expiry.expires_precision : null,
                 expiry_basis: input.expiry ? (who.kind === 'staff' && input.expiry_basis === 'submitter' ? 'staff' : input.expiry_basis) : null,
-                created_by: who.actor, now,
+                created_by: who.actor, qa, now,
             });
             for (const r of input.restrictions) await q.restrictionInsert.run({ coupon_id: id, kind: r.kind, value: r.value ?? null, amount_minor: r.amount_minor ?? null, currency: r.currency ?? null, now });
             if (input.hint) await q.hintInsert.run(merchant.id, id, input.hint, who.actor, now);
-            await addSource(id, merchant, { kind: who.kind, evidence_url: input.evidence_url, ai_run_id: input.ai_run_id, submitted_by: who.actor });
+            await addSource(id, merchant, { kind: who.kind, evidence_url: input.evidence_url, ai_run_id: input.ai_run_id, submitted_by: who.actor, qa });
             await q.history.run(id, null, 'unknown', null, null, 'created', who.actor, now);
             const c = await get(id);
             await publication.emit('coupons.coupon.created', { type: 'coupon', id }, lifecyclePayload(c, { origin: c.origin }), { isPublic: await publiclyListed(c), traceparent });
@@ -435,7 +438,7 @@ function createCoupons({ store, merchants, publication, outbox = null }) {
         const existing = await q.byKey.get(merchant.id, parsed.code_key);
         const src = {
             kind: 'source', evidence_url: item.canonical_url || null, sources_item_id: item.id, sources_item_rev: item.revision,
-            source_key: item.source_key, retrieved_at: Date.parse(item.provenance && item.provenance.retrieved_at) || null, submitted_by: 'svc:sources',
+            source_key: item.source_key, retrieved_at: Date.parse(item.provenance && item.provenance.retrieved_at) || null, submitted_by: 'svc:sources', qa: false,
         };
         if (existing) {
             const known = (await q.sources.all(existing.id)).find((s) => s.sources_item_id === item.id);
@@ -454,7 +457,7 @@ function createCoupons({ store, merchants, publication, outbox = null }) {
             review_state: autoPublish && merchant.status === 'active' ? 'published' : 'pending', origin: 'source',
             expires_at: parsed.expiry ? parsed.expiry.expires_at : null,
             expires_precision: parsed.expiry ? parsed.expiry.expires_precision : null,
-            expiry_basis: parsed.expiry ? 'source' : null, created_by: 'svc:sources', now,
+            expiry_basis: parsed.expiry ? 'source' : null, created_by: 'svc:sources', qa: false, now,
         });
         for (const r of parsed.restrictions) await q.restrictionInsert.run({ coupon_id: id, kind: r.kind, value: r.value ?? null, amount_minor: r.amount_minor ?? null, currency: r.currency ?? null, now });
         await addSource(id, merchant, src);

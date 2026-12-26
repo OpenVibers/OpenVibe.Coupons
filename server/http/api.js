@@ -13,6 +13,8 @@
  *   GET  /coupons/:id                    coupons.coupon.lookup     | scope coupons.lookup
  *   GET  /coupons/:id/success            coupons.coupon.lookup     | scope coupons.lookup  (weekly, aggregate)
  *   GET  /stores/:slug/success           coupons.coupon.lookup     | scope coupons.lookup  (weekly, aggregate)
+ * Shared network feed (anonymous, CORS *, cached 60 s; openvibe-shared/feed-source):
+ *   GET  /feed/public                    newest public active non-expired codes as feed.item@1
  * People (Bearer Network token), installs and services acting for a person:
  *   POST /coupons/:id/report             coupons.report.create     | scope coupons.report
  *   POST /coupons/submit                 coupons.coupon.submit     (installs cannot submit)
@@ -35,12 +37,16 @@ const { CAPABILITIES, SCOPES } = require('../auth/capabilities');
 const { ApiError, run, jsonBody } = require('./errors');
 const { hosts } = require('openvibe-publishing/ingest');
 const cache = require('openvibe-shared/cache-policy');
+const { FEED_PATH } = require('openvibe-shared/feed-source');
 const { fromExtension } = require('../domain/source-policy');
+const { createCouponsFeed } = require('../feed-source');
 
 const MOZ_EXTENSION_RE = /^moz-extension:\/\/[0-9a-f-]{36}$/;
+// createApi is mounted at /api/v1 in app.js, so the shared FEED_PATH is router-relative here.
+const FEED_ROUTE = FEED_PATH.replace(/^\/api\/v1(?=\/)/, '');
 
 function createApi(ctx) {
-    const { config, viewers, merchants, coupons, reports, publication, actorLimits } = ctx;
+    const { config, viewers, merchants, coupons, reports, publication, actorLimits, testSubjects } = ctx;
     const router = express.Router();
     // Per-actor limits (http/actor-limits.js), after the caller is resolved and its capability or scope
     // checked, before the route does any work: reads take the defaults (after the lookup limiter), writes
@@ -144,7 +150,12 @@ function createApi(ctx) {
         throw new ApiError(403, 'auth.staff_required', 'staff only');
     }
 
+    // ── The shared network feed (feed coverage v2, plan 10c) ──
+    // Resolve the viewer first so an extension Origin or install token is recognized and extension-excluded codes
+    // are left out of the feed response; Network polls anonymously with no Authorization header.
     router.use(viewers.api());
+    const feed = createCouponsFeed({ store: ctx.store, coupons, publication, testSubjects, log: ctx.log || console });
+    router.get(FEED_ROUTE, feed.handler);
 
     // ── Lookup ──────────────────────────────────────────────
     router.options(['/merchants/resolve', '/merchants/:id/coupons'], lookupCors);
@@ -221,10 +232,13 @@ function createApi(ctx) {
         const v = req.viewer;
         let who;
         if (v.kind === 'anonymous') throw new ApiError(401, 'auth.required', 'sign in to submit a code');
-        if (v.kind === 'service' && v.origin === 'ai') who = { actor: v.service, kind: 'ai', subject: null };
+        if (v.kind === 'service' && v.origin === 'ai') who = { actor: v.subject || v.service, kind: 'ai', subject: v.subject };
         else if (v.subject) who = { actor: v.subject, kind: v.kind === 'user' && v.staff ? 'staff' : 'member', subject: v.subject };
         else throw new ApiError(403, 'auth.person_required', 'a submission needs the person it is from (X-OV-Subject for services)');
-        const out = await submitCode(who, req.body || {}, { traceparent: req.get('traceparent'), limits: v.kind === 'service' ? scaled(config.limits, 10) : config.limits });
+        const qa = who.subject && testSubjects
+            ? await testSubjects.identify(who.subject, { username: v.kind === 'user' && v.user ? v.user.username : null })
+            : false;
+        const out = await submitCode(who, req.body || {}, { traceparent: req.get('traceparent'), limits: v.kind === 'service' ? scaled(config.limits, 10) : config.limits, qa });
         return {
             coupon: await coupons.view(out.coupon, { merchant: out.merchant }),
             merchant: { id: out.merchant.id, slug: out.merchant.slug, name: out.merchant.name, status: out.merchant.status },
@@ -275,7 +289,7 @@ function createApi(ctx) {
     }));
 
     // ── The shared submission path (API and the /submit form) ──
-    async function submitCode(who, body, { traceparent, limits = config.limits } = {}) {
+    async function submitCode(who, body, { traceparent, limits = config.limits, qa = false } = {}) {
         const input = coupons.parseSubmission(body, ctx.store.now());
         let merchant = null;
         if (body.merchant_id) {
@@ -297,7 +311,7 @@ function createApi(ctx) {
             throw new ApiError(422, 'merchant.required', 'name the merchant: merchant_id, host or url');
         }
         if (merchant.status === 'disabled') throw new ApiError(409, 'merchant.disabled', 'this merchant was taken down');
-        return await coupons.submit(who, merchant, input, { limits, traceparent });
+        return await coupons.submit(who, merchant, input, { limits, traceparent, qa });
     }
 
     const store = () => ctx.store;
