@@ -268,6 +268,122 @@ async function submitCode(t, user, slug, code, title, extra = {}) {
             assert.deepStrictEqual(opened, [A], 'the left instance and the shown one both opened the shop');
             assert.strictEqual(stops, 1);
         });
+
+        await check('loader-during-pending-boost: a page a boosted move has begun to leave never opens, and one whose clock ran before it ends when the swap lands', async () => {
+            const scriptOf = (html) => /<script>(\(function\(\)\{var r=[\s\S]*?)<\/script>/.exec(html)[1];
+            const shopSrc = scriptOf((await t.get(`/m/${shop.slug}`)).text);
+            const codeSrc = scriptOf((await t.get(`/c/${save}`)).text);
+            assert.deepStrictEqual(opens((await t.get(`/c/${old}`)).text), [], 'the ended code C opens nothing');
+            const A = { service: 'coupons', kind: 'merchant', id: shop.id };
+            const B = { service: 'coupons', kind: 'coupon', id: save };
+            // One tab. A document holds the window's listeners, the loader in <head> and the inline scripts in <main>; a
+            // reload is a new document after pagehide. boost.js's go() (Shared 4.531): stopped is read only when the move
+            // starts, then the transition (route-transition.js, at once once loaded), ov:boost:before, the fetch, and on its
+            // answer pushState, <main>'s children replaced (the old inline scripts leave the document), the new inline
+            // scripts run, ov:boost:load.
+            let now = 0;
+            const sent = [];
+            const clocks = [];
+            const tab = { stops: 0, reloads: 0, path: '/', doc: null, views: null };
+            const bus = () => { const l = {}; return { l, addEventListener: (type, fn) => { (l[type] = l[type] || []).push(fn); }, fire: (type) => (l[type] || []).slice().forEach((fn) => fn()) }; };
+            function load(path, mainSrc) {
+                if (tab.doc) tab.doc.win.fire('pagehide');
+                tab.path = path;
+                const win = bus();
+                const doc = bus();
+                const loaders = [];
+                const location = { get pathname() { return tab.path; }, search: '', reload() { tab.reloads++; load(tab.path, tab.srcOf(tab.path)); } };
+                const window = { location, addEventListener: win.addEventListener };
+                if (tab.views) window.OpenVibeViews = views(win);
+                const document = {
+                    currentScript: null, addEventListener: doc.addEventListener,
+                    getElementById: (id) => loaders.find((el) => el.id === id) || null,
+                    createElement: () => { const el = { load: [], addEventListener: (type, fn) => { if (type === 'load') el.load.push(fn); } }; return el; },
+                    head: { appendChild: (el) => loaders.push(el) },
+                };
+                let scripts = [];
+                const runMain = (src) => {
+                    for (const el of scripts) el.isConnected = false;
+                    scripts = src ? [{ isConnected: true }] : [];
+                    if (src) { document.currentScript = scripts[0]; vm.runInNewContext(src, { window, document }); document.currentScript = null; }
+                };
+                const controller = {
+                    stopped: false,
+                    stop() { this.stopped = true; tab.stops++; },
+                    go(to, { fxReady = true } = {}) {
+                        if (this.stopped) { load(to, tab.srcOf(to)); return { transition() {}, answer() {} }; }
+                        const before = () => doc.fire('ov:boost:before');
+                        if (fxReady) before();
+                        return {
+                            transition: before,   // route-transition.js arrived: the move says so now
+                            answer() { tab.path = to; runMain(tab.srcOf(to)); doc.fire('ov:boost:load'); },
+                        };
+                    },
+                };
+                window.OVBoost = { controller };
+                runMain(mainSrc);
+                tab.doc = { win, doc, window, loaders, controller };
+                return tab.doc;
+            }
+            const views = (win) => ({
+                open(r) {
+                    const c = { ref: { ...r }, at: now, five: false, ended: false };
+                    clocks.push(c);
+                    sent.push({ ref: c.ref, seconds: 0 });
+                    win.addEventListener('pagehide', () => { if (!c.ended) { c.ended = true; sent.push({ ref: c.ref, seconds: now - c.at }); } });
+                },
+            });
+            const arrive = () => { tab.views = true; const d = tab.doc; d.window.OpenVibeViews = views(d.win); d.loaders.forEach((el) => el.load.forEach((fn) => fn())); };
+            const advance = (to) => {
+                now = to;
+                for (const c of clocks) if (!c.ended && !c.five && now - c.at >= 5) { c.five = true; sent.push({ ref: c.ref, seconds: 5 }); }
+            };
+            const of = (r) => sent.filter((e) => e.ref.kind === r.kind && e.ref.id === r.id).map((e) => e.seconds);
+            tab.srcOf = (p) => (p === `/m/${shop.slug}` ? shopSrc : p === `/c/${save}` ? codeSrc : '');
+
+            // The finding: expired code C (no views script), a boosted move to shop A while ov-views.js is pending, a
+            // boosted move to code B started, ov-views.js arrives before B's HTML.
+            const c = load(`/c/${old}`, '');
+            c.controller.go(`/m/${shop.slug}`).answer();
+            assert.strictEqual(c.loaders.length, 1, 'A loads ov-views.js');
+            const toB = c.controller.go(`/c/${save}`);
+            arrive();
+            assert.deepStrictEqual(of(A), [], 'A opened while a move away from it was under way');
+            assert.strictEqual(c.controller.stopped, false, 'boost held for a page that was being left');
+            toB.answer();
+            assert.deepStrictEqual(of(B), [0], 'B, swapped in, opens itself');
+            assert.strictEqual(tab.stops, 1);
+            advance(5);
+            assert.deepStrictEqual(of(A), [], 'A accrues reading time while B is shown');
+            assert.deepStrictEqual(of(B), [0, 5]);
+            assert.strictEqual(tab.reloads, 0);
+
+            // A's clock ran before the move said so (its first move waits for route-transition.js): the swap that still
+            // lands reloads B, whose pagehide ends A at the move; B swapped into that document does not open, its reload does.
+            sent.length = 0; clocks.length = 0; now = 0; tab.views = null; tab.stops = 0; tab.doc = null;
+            const a = load(`/m/${shop.slug}`, shopSrc);
+            const move = a.controller.go(`/c/${save}`, { fxReady: false });
+            arrive();
+            assert.deepStrictEqual(of(A), [0]);
+            assert.strictEqual(a.controller.stopped, true);
+            advance(1);
+            move.transition();
+            move.answer();
+            assert.strictEqual(tab.reloads, 1, 'the swap that landed after A opened did not reload the page shown');
+            assert.strictEqual(tab.path, `/c/${save}`);
+            advance(5);
+            assert.deepStrictEqual(of(A), [0, 1], 'A kept counting while B was shown');
+            assert.deepStrictEqual(of(B), [0], 'B opened in the document A\'s clock ran in, or not after its reload');
+            advance(7);
+            assert.deepStrictEqual(of(B), [0, 5], 'B counts its own time from its reload');
+
+            // A normal boosted move onto a page still opens it once and is not reloaded by its own ov:boost:load.
+            sent.length = 0; clocks.length = 0; now = 0; tab.reloads = 0; tab.doc = null;
+            const home = load('/', '');
+            home.controller.go(`/m/${shop.slug}`).answer();
+            assert.deepStrictEqual(of(A), [0]);
+            assert.strictEqual(tab.reloads, 0, 'a page reloaded on its own swap');
+        });
     } finally {
         await t.close();
     }

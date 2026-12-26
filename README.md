@@ -193,6 +193,9 @@ down, and a pending or disabled shop, is not counted and shows no number. `open(
 until `pagehide`, and a boosted move fires none. So once a page's clock runs, boost is stopped, and the move off that
 page is a normal load that ends the clock with the time actually spent there. If `ov-views.js` is still loading when the
 page is left, only the page shown when it arrives is opened, even when a boosted move came back to the same address.
+A page that a boosted move has already begun to leave is never opened, because `stop()` does not end a move whose fetch
+is under way. If its clock started before the move said so, the swap that still lands reloads the page shown, so
+`pagehide` ends the clock.
 
 ### Discoverability (roadmap §32)
 

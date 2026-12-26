@@ -24,6 +24,13 @@
  *     within the page (#part) stays. An ov-views.js that loads after the page was already left opens nothing, also
  *     when the tab came back to the same address meanwhile: each run of the script takes the next number in the
  *     window (__ovViewsOpenSeq) and only the latest run, the page instance now shown, may open.
+ *   - stop() does not end a move already under way: boost.js checks it only when a move starts, and a pending fetch
+ *     still swaps the next page in (Shared 4.531 boost.js go()). So a page a move has begun to leave (ov:boost:before
+ *     after its script ran) never opens, also when ov-views.js arrives before the next page's HTML does. If its clock
+ *     started before that event (the first move waits for route-transition.js before it says so), a swap that still
+ *     lands (ov:boost:load with this page's script gone from the document) reloads the page shown, so pagehide ends the
+ *     clock; a page swapped into a document whose clock already ran opens nothing itself (__ovViewsClock), its reload
+ *     does. (The same lifecycle as OpenVibe.Reviews' entity page.)
  */
 const ovServe = require('openvibe-shared/serve');
 
@@ -50,7 +57,7 @@ function viewOpen(ref) {
     const [service, kind, id] = ref.split(':');
     const data = JSON.stringify({ service, kind, id }).replace(/</g, '\\u003c');
     const src = JSON.stringify(ovServe.url('ov-views.js')).replace(/</g, '\\u003c');
-    return `<script>(function(){var r=${data},w=window,d=document,at=here(),me=w.__ovViewsOpenSeq=(w.__ovViewsOpenSeq|0)+1,done=false,held=false;function here(){try{return w.location.pathname+w.location.search}catch(e){return""}}function hold(){if(held)return;var b=w.OVBoost&&w.OVBoost.controller;if(!b||typeof b.stop!=="function")return;b.stop();held=true;w.addEventListener("popstate",function(){if(here()!==at)w.location.reload()})}function go(){if(done)return true;var v=w.OpenVibeViews;if(!v||typeof v.open!=="function")return false;done=true;if(w.__ovViewsOpenSeq!==me||here()!==at)return true;v.open(r);hold();if(!held){d.addEventListener("DOMContentLoaded",hold,{once:true});w.addEventListener("load",hold,{once:true})}return true}if(go())return;var s=d.getElementById("ov-views-loader");if(!s){s=d.createElement("script");s.id="ov-views-loader";s.async=true;s.src=${src};d.head.appendChild(s)}s.addEventListener("load",go,{once:true})})();</script>`;
+    return `<script>(function(){var r=${data},w=window,d=document,el=d.currentScript||null,at=here(),me=w.__ovViewsOpenSeq=(w.__ovViewsOpenSeq|0)+1,done=false,held=false,left=false;function here(){try{return w.location.pathname+w.location.search}catch(e){return""}}function gone(){return el?!el.isConnected:here()!==at}d.addEventListener("ov:boost:before",function(){left=true},{once:true});function hold(){if(held)return;var b=w.OVBoost&&w.OVBoost.controller;if(!b||typeof b.stop!=="function")return;b.stop();held=true;w.addEventListener("popstate",function(){if(here()!==at)w.location.reload()})}function go(){if(done)return true;var v=w.OpenVibeViews;if(!v||typeof v.open!=="function")return false;done=true;if(left||w.__ovViewsClock||w.__ovViewsOpenSeq!==me||here()!==at)return true;v.open(r);w.__ovViewsClock=true;d.addEventListener("ov:boost:load",function(){if(gone())w.location.reload()});hold();if(!held){d.addEventListener("DOMContentLoaded",hold,{once:true});w.addEventListener("load",hold,{once:true})}return true}if(go())return;var s=d.getElementById("ov-views-loader");if(!s){s=d.createElement("script");s.id="ov-views-loader";s.async=true;s.src=${src};d.head.appendChild(s)}s.addEventListener("load",go,{once:true})})();</script>`;
 }
 
 module.exports = { couponRef, merchantRef, viewCard, viewCount, viewOpen };
