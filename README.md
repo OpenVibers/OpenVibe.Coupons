@@ -330,7 +330,7 @@ What Coupons calls elsewhere, and with which grant, is under
 
 - **PostgreSQL 18 and Valkey 9** (OpenVibe.Host `roles/data/`, ADR-035): every read and write is async through
   `openvibe-sdk/db`; Valkey holds the per-actor limit counters (optional: without `VALKEY_URL` they count per process).
-- **Packages** (all pinned by release tarball): `openvibe-publishing` v1.17.0 (seo gate, ssr,
+- **Packages** (all pinned by release tarball): `openvibe-publishing` v1.18.0 (seo gate, ssr,
   index-hooks), `openvibe-contracts` v0.97.0, `openvibe-shared` v4.19.0 (Frame, app icon, footer,
   legal, release, metrics, ready, seo), `openvibe-sdk` v0.67.0 (events outbox, service tokens,
   per-actor limits).
@@ -503,5 +503,5 @@ Part of the [OpenVibe network](https://openvibe.network). Built in the open by [
 - openvibe-contracts: v0.503.0
 - openvibe-sdk: v0.249.0
 - openvibe-shared: v4.526.0
-- openvibe-publishing: v1.17.0
+- openvibe-publishing: v1.18.0
 <!-- versions:end -->
