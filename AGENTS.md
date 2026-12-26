@@ -19,7 +19,7 @@ Express, PostgreSQL (`ov_coupons`), server-rendered, CommonJS, **no build step**
 3. **Expired codes leave active results predictably** — at the instant their known expiry passes, in
    the API, pages, feeds, sitemaps and Search.
 4. **A merchant page (or any page) cannot obtain anyone's data.** Lookups return the same bytes to
-   every caller; the API ignores cookies; the extension holds no OpenVibe session.
+   every caller; the API ignores cookies; the extension never sends it an OpenVibe session.
 
 ## What it owns
 
