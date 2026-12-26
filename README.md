@@ -191,7 +191,8 @@ type and id as the item's Search document. A code's page and an active shop's pa
 and call `OpenVibeViews.open(ref)` once (`server/render/views.js`). A code that waits for review, ended or was taken
 down, and a pending or disabled shop, is not counted and shows no number. `open()` keeps the page's reading clock
 until `pagehide`, and a boosted move fires none. So once a page's clock runs, boost is stopped, and the move off that
-page is a normal load that ends the clock with the time actually spent there.
+page is a normal load that ends the clock with the time actually spent there. If `ov-views.js` is still loading when the
+page is left, only the page shown when it arrives is opened, even when a boosted move came back to the same address.
 
 ### Discoverability (roadmap §32)
 

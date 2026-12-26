@@ -21,7 +21,9 @@
  *     kept counting while the code was shown. So once a page's clock runs, boost is stopped (OVBoost.controller.stop()):
  *     the move off the page is a normal load, whose pagehide ends the clock with the time spent on that page. Back or
  *     Forward to another address then loads it (boost's pushed entries would otherwise leave this page shown); a step
- *     within the page (#part) stays. An ov-views.js that loads after the page was already left opens nothing.
+ *     within the page (#part) stays. An ov-views.js that loads after the page was already left opens nothing, also
+ *     when the tab came back to the same address meanwhile: each run of the script takes the next number in the
+ *     window (__ovViewsOpenSeq) and only the latest run, the page instance now shown, may open.
  */
 const ovServe = require('openvibe-shared/serve');
 
@@ -48,7 +50,7 @@ function viewOpen(ref) {
     const [service, kind, id] = ref.split(':');
     const data = JSON.stringify({ service, kind, id }).replace(/</g, '\\u003c');
     const src = JSON.stringify(ovServe.url('ov-views.js')).replace(/</g, '\\u003c');
-    return `<script>(function(){var r=${data},w=window,d=document,at=here(),done=false,held=false;function here(){try{return w.location.pathname+w.location.search}catch(e){return""}}function hold(){if(held)return;var b=w.OVBoost&&w.OVBoost.controller;if(!b||typeof b.stop!=="function")return;b.stop();held=true;w.addEventListener("popstate",function(){if(here()!==at)w.location.reload()})}function go(){if(done)return true;var v=w.OpenVibeViews;if(!v||typeof v.open!=="function")return false;done=true;if(here()!==at)return true;v.open(r);hold();if(!held){d.addEventListener("DOMContentLoaded",hold,{once:true});w.addEventListener("load",hold,{once:true})}return true}if(go())return;var s=d.getElementById("ov-views-loader");if(!s){s=d.createElement("script");s.id="ov-views-loader";s.async=true;s.src=${src};d.head.appendChild(s)}s.addEventListener("load",go,{once:true})})();</script>`;
+    return `<script>(function(){var r=${data},w=window,d=document,at=here(),me=w.__ovViewsOpenSeq=(w.__ovViewsOpenSeq|0)+1,done=false,held=false;function here(){try{return w.location.pathname+w.location.search}catch(e){return""}}function hold(){if(held)return;var b=w.OVBoost&&w.OVBoost.controller;if(!b||typeof b.stop!=="function")return;b.stop();held=true;w.addEventListener("popstate",function(){if(here()!==at)w.location.reload()})}function go(){if(done)return true;var v=w.OpenVibeViews;if(!v||typeof v.open!=="function")return false;done=true;if(w.__ovViewsOpenSeq!==me||here()!==at)return true;v.open(r);hold();if(!held){d.addEventListener("DOMContentLoaded",hold,{once:true});w.addEventListener("load",hold,{once:true})}return true}if(go())return;var s=d.getElementById("ov-views-loader");if(!s){s=d.createElement("script");s.id="ov-views-loader";s.async=true;s.src=${src};d.head.appendChild(s)}s.addEventListener("load",go,{once:true})})();</script>`;
 }
 
 module.exports = { couponRef, merchantRef, viewCard, viewCount, viewOpen };

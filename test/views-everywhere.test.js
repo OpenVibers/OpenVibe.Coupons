@@ -240,6 +240,34 @@ async function submitCode(t, user, slug, code, title, extra = {}) {
             assert.deepStrictEqual(sent, [], 'the shop was opened on the page shown after it');
             assert.strictEqual(late.controller.stopped, false, 'boost held for a page that was never opened');
         });
+
+        await check('late-loader-return-to-same-address: ov-views.js arriving after a boosted move away and back opens the page shown once', async () => {
+            const shopSrc = /<script>(\(function\(\)\{var r=[\s\S]*?)<\/script>/.exec((await t.get(`/m/${shop.slug}`)).text)[1];
+            const A = { service: 'coupons', kind: 'merchant', id: shop.id };
+            // One tab, one document: the loader element stays in <head> across boosted swaps of the body.
+            const opened = [];
+            const byId = {};
+            let added = 0;
+            let stops = 0;
+            const window = { location: { pathname: `/m/${shop.slug}`, search: '', reload() {} }, addEventListener() {}, OVBoost: { controller: { stop() { stops++; } } } };
+            const document = {
+                addEventListener() {},
+                getElementById: (id) => byId[id] || null,
+                createElement: () => { const el = { load: [], addEventListener: (type, fn) => { if (type === 'load') el.load.push(fn); } }; return el; },
+                head: { appendChild: (el) => { added++; byId[el.id] = el; } },
+            };
+            vm.runInNewContext(shopSrc, { window, document });      // the shop's page at load, ov-views.js pending
+            window.location.pathname = '/';                         // boosted to the front page (no open there)
+            window.location.pathname = `/m/${shop.slug}`;           // and boosted back: the body's inline script runs again
+            vm.runInNewContext(shopSrc, { window, document });
+            assert.strictEqual(added, 1, 'a second ov-views.js was loaded');
+            const loader = byId['ov-views-loader'];
+            assert.strictEqual(loader.load.length, 2);
+            window.OpenVibeViews = { open: (r) => opened.push({ ...r }) };
+            loader.load.forEach((fn) => fn());
+            assert.deepStrictEqual(opened, [A], 'the left instance and the shown one both opened the shop');
+            assert.strictEqual(stops, 1);
+        });
     } finally {
         await t.close();
     }
