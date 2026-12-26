@@ -14,6 +14,7 @@ const glyphs = require('openvibe-shared/glyphs');
 const kit = require('openvibe-shared/kit');
 const { statusLabel, shopsSection } = require('./pages');
 const { remindLink } = require('./remind');
+const { couponRef, viewCard, viewCount } = require('./views');
 // The short home (the owner's rule, 2026-10-30): the three code lists become one pick block, a row of chips picks
 // one of them, and the parts a reader rarely needs become folds.
 const { pickBlock, foldBlock } = require('./short');
@@ -37,11 +38,13 @@ function codeCard(v, m, now) {
     // "Remind me" for the moment the code ends (plan L48 R3): a quiet link in the card's own line, only when the end
     // is known and still ahead.
     const remind = remindLink(v, { now, shop: m.name });
-    return h`<li class="cp-card">
+    // Its views (render/views.js): the ref on the card, the eye and the number at the end of its end-date line.
+    const ref = couponRef(v);
+    return h`<li class="cp-card"${raw(viewCard(ref))}>
 <p class="cp-top"><a class="cp-shop" href="/m/${m.slug}">${m.name}</a> <span class="status status-${v.status}">${statusLabel(v)}</span></p>
 <p class="cp-code"><span class="sr-only">Code: </span><code class="code">${v.code}</code></p>
 <h3><a href="/c/${v.id}">${v.title}</a></h3>
-<p class="meta">${v.expiry.known ? h`Ends <time datetime="${v.expiry.expires_at}" title="${v.expiry.expires_at.slice(0, 16).replace('T', ' ')} UTC">${until(v.expiry.expires_at, now)}</time>` : h`<span class="unknown">No end date stated</span>`}${rules.length ? h` · ${rules.join(' · ')}` : ''}</p>
+<p class="meta">${v.expiry.known ? h`Ends <time datetime="${v.expiry.expires_at}" title="${v.expiry.expires_at.slice(0, 16).replace('T', ' ')} UTC">${until(v.expiry.expires_at, now)}</time>` : h`<span class="unknown">No end date stated</span>`}${rules.length ? h` · ${rules.join(' · ')}` : ''}${raw(viewCount(ref))}</p>
 ${remind ? h`<p class="meta">${raw(remind)}</p>` : ''}
 ${v.attribution ? h`<p class="meta cp-via">via <a href="${v.attribution.url}" rel="nofollow noopener">${v.attribution.text}</a></p>` : ''}
 </li>`;

@@ -184,6 +184,13 @@ The code is in `server/domain/hosts.js` and `server/domain/psl.js`. The tests ar
 
 Sitemap entries carry lastmod from each code or shop page's latest change.
 
+**Views.** These come from `openvibe-shared/ov-views.js`. There is no counter here. Every card of a code in active
+results carries `data-ov-view="coupons:coupon:<id>"` and a `data-ov-view-count` place in its meta line. That covers the
+front page, a shop search, a shop's best code, its other codes and its product deals. The ref uses the same owner,
+type and id as the item's Search document. A code's page and an active shop's page carry the place for their own item
+and call `OpenVibeViews.open(ref)` once (`server/render/views.js`). A code that waits for review, ended or was taken
+down, and a pending or disabled shop, is not counted and shows no number.
+
 ### Discoverability (roadmap §32)
 
 - Every page gets its robots meta, canonical and `X-Robots-Tag` from the `openvibe-publishing/seo`
@@ -502,6 +509,6 @@ Part of the [OpenVibe network](https://openvibe.network). Built in the open by [
 <!-- versions:start -->
 - openvibe-contracts: v0.506.0
 - openvibe-sdk: v0.253.0
-- openvibe-shared: v4.529.0
+- openvibe-shared: v4.531.0
 - openvibe-publishing: v1.18.0
 <!-- versions:end -->

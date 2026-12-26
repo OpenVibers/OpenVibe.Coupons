@@ -25,6 +25,7 @@ const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&':
 const { isProductDeal, headline, shopTab, merchantTrend, couponCard, regionName, BASIS_LABEL, descriptionParas } = require('./pages');
 const { remindLink, remindIcon } = require('./remind');
 const { titleConditions } = require('./title-conditions');
+const { couponRef, merchantRef, viewCard, viewCount, viewOpen } = require('./views');
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 /** Below this many reports a code's rate is not shown at all: the page says only that validity is unknown. */
@@ -210,11 +211,13 @@ function bestCard(v, { now, windowDays, csrf, back, shop = '' }) {
     // reports yet" and "Expiry unknown" under it); until then it is the one to try first.
     // "Remind me" for the moment the code ends (plan L48 R3): only when the end is known and still ahead.
     const remind = remindLink(v, { now, shop });
-    return h`<section class="cpn-best-card" id="cpn-best-card" aria-labelledby="cpn-best-h">
+    // Its views (render/views.js): the ref on the card, the eye and the number at the end of its status line.
+    const ref = couponRef(v);
+    return h`<section class="cpn-best-card" id="cpn-best-card" aria-labelledby="cpn-best-h"${k(viewCard(ref))}>
 <h2 class="cpn-best-label" id="cpn-best-h">${lr.ever ? 'Best code right now' : 'Try this one first'}</h2>
 <p class="cpn-best-head"><strong class="cpn-off">${headline(v)}</strong> <a class="cpn-best-title" href="/c/${v.id}">${v.title}</a></p>
 <div class="cpn-codebox"><code class="cpn-codetext" id="${codeId}">${v.code}</code>${k(copyButton(codeId))}</div>
-<p class="cpn-status-line">${statusText(v)}${lw ? h` · ${lw}` : ''}</p>
+<p class="cpn-status-line">${statusText(v)}${lw ? h` · ${lw}` : ''}${k(viewCount(ref))}</p>
 ${lr.ever ? h`<p class="cpn-meta">${lr.iso ? h`<time datetime="${lr.iso}">${lr.text}</time>` : lr.text}</p>` : ''}
 <p class="cpn-meta">${ex ? h`${ex.short}${ex.said ? h` · ${ex.said}` : ''}` : h`<span class="unknown">Expiry unknown</span>`}</p>
 ${limits.length ? h`<p class="cpn-meta cpn-limits">${limits.join(' · ')}</p>` : h`<p class="cpn-meta cpn-limits">No restrictions stated. That does not mean there are none.</p>`}
@@ -237,8 +240,12 @@ function codeRow(v, { now, windowDays, csrf, back, shop = '' }) {
     // "Remind me" for the moment the code ends (plan L48 R3), with the row's other actions; only when the end is
     // known and still ahead. The row is narrow, so the link is the bell alone.
     const remind = remindIcon(v, { now, shop });
+    const ref = couponRef(v);
     return kit.row({
+        attrs: ref ? { 'data-ov-view': ref } : null,
         titleHtml: `<a class="cpn-row-code" href="/c/${v.id}"><code>${esc(v.code)}</code></a> <span class="cpn-row-off">${esc(headline(v))}</span>`,
+        // The views stand where the kit's row puts its time (the top line's meta), so the long facts line keeps its length.
+        badge: ref ? `<span class="ovk-row-meta" data-ov-view-count></span>` : '',
         subHtml: `<span class="cpn-row-facts">${esc(facts.join(' · '))}</span>${limits.length ? `<span class="cpn-row-limits">${esc(limits.join(' · '))}</span>` : ''}${terms ? `<span class="cpn-row-terms">${terms}</span>` : ''}<span class="cpn-row-source">${sourceHtml(v)}</span>`,
         trail: `${copyButton(codeId, { small: true, kind: 'quiet' })}${remind}${reportForms(v, { csrf, back })}`,
     });
@@ -303,6 +310,8 @@ function storePage({ m, domains, hints, codes, deals, ended, reportsThisWeek, pr
     const best = all.slice().sort(byEvidence)[0] || null;
     const others = codes.filter((v) => !best || v.id !== best.id).sort(byEvidence);
     const signedIn = Boolean(viewer && viewer.kind === 'user');
+    // The shop's own views (render/views.js): the place in the head's counts line, and the page's one open.
+    const shopRef = merchantRef(m);
 
     // The tabs: a count only when there is something to count, so no tab ever reads "Codes 0".
     const tabs = kit.tabs({ base, active: tab, label: `${m.name} sections`, items: [
@@ -316,7 +325,7 @@ function storePage({ m, domains, hints, codes, deals, ended, reportsThisWeek, pr
         : '';
     const head = kit.head({
         titleHtml: `<span class="cpn-shop-title">${k(kit.mark({ name: m.name, square: true }))}<span class="cpn-shop-name">${esc(m.name)}</span></span>`,
-        subHtml: `${m.homepage_url ? `<a href="${esc(m.homepage_url)}" rel="nofollow noopener">${esc(host)}</a>` : `<span class="cpn-shop-name">${esc(host)}</span>`}<span class="cpn-muted cpn-counts">${nCodes + nDeals ? `${String(nCodes + nDeals)} code${nCodes + nDeals === 1 ? '' : 's'}${reportsThisWeek ? ` · ${String(reportsThisWeek)} report${reportsThisWeek === 1 ? '' : 's'} this week` : ''}` : 'no codes yet'}</span>`,
+        subHtml: `${m.homepage_url ? `<a href="${esc(m.homepage_url)}" rel="nofollow noopener">${esc(host)}</a>` : `<span class="cpn-shop-name">${esc(host)}</span>`}<span class="cpn-muted cpn-counts">${nCodes + nDeals ? `${String(nCodes + nDeals)} code${nCodes + nDeals === 1 ? '' : 's'}${reportsThisWeek ? ` · ${String(reportsThisWeek)} report${reportsThisWeek === 1 ? '' : 's'} this week` : ''}` : 'no codes yet'}${viewCount(shopRef, { own: true })}</span>`,
         back: { href: '/', label: 'All shops' },
         actions: [watchForm, kit.iconButton({ href: `/submit?merchant=${encodeURIComponent(m.slug)}`, icon: 'plus', label: `Submit a code for ${m.name}` }),
             kit.more({ label: 'More', items: [{ href: '/about', label: 'How codes are labelled', icon: 'help' }, { href: `${base}/feed.xml`, label: 'RSS feed', icon: 'link' }, { href: `${base}.json`, label: 'As JSON', icon: 'code' }] })],
@@ -375,7 +384,8 @@ ${k(copyButton(best.id, { small: true }))}
     return h`${k(head)}
 ${flashMsgHtml}
 ${body}
-${sticky}`;
+${sticky}
+${k(viewOpen(shopRef))}`;
 }
 
 /**
