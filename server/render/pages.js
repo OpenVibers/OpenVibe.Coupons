@@ -12,6 +12,7 @@ const ssr = require('openvibe-publishing/ssr');
 const kit = require('openvibe-shared/kit');
 const { remindLink } = require('./remind');
 const { titleConditions } = require('./title-conditions');
+const { couponRef, viewCard, viewCount, viewOpen } = require('./views');
 
 const { html: h, raw } = ssr;
 const k = (markup) => raw(String(markup));   // a kit builder's markup (already escaped) inside an h`` template
@@ -198,15 +199,16 @@ function restrictionChips(list) {
     return h`<ul class="cpn-chips">${list.map((r) => h`<li>${r.kind === 'min_spend' ? `Minimum spend ${r.amount}` : r.kind === 'category' ? `Category: ${r.value}` : r.kind === 'new_customers_only' ? 'New customers only' : r.kind === 'region' ? regionName(r.value) : r.value}</li>`)}</ul>`;
 }
 
-/** One status line: the status, what the reports say (or that there are none), when the last one came, the expiry. */
-function statusLine(v) {
+/** One status line: the status, what the reports say (or that there are none), when the last one came, the expiry and
+ *  its views (`views`: the count place, render/views.js). */
+function statusLine(v, views = '') {
     const parts = [];
     // No report ever: the badge already says "No reports yet", so it is not repeated here.
     if (v.confidence != null) parts.push(`Confidence ${Math.round(v.confidence * 100)}%`);
     else if (v.reports.last_report_at) parts.push(`No reports in the last ${v.reports.window_days} days`);
     if (v.reports.last_report_at) parts.push(`last report ${kit.when(v.reports.last_report_at).text}`);
     parts.push(v.expiry.known ? `Expires ${kit.when(v.expiry.expires_at).text}` : 'Expiry unknown');
-    return h`<p class="cpn-status">${statusBadge(v)} <span>${parts.join(' · ')}</span></p>`;
+    return h`<p class="cpn-status">${statusBadge(v)} <span>${parts.join(' · ')}${k(views)}</span></p>`;
 }
 
 /** Signed in: Worked / Didn't work in one tap (the reason is in Details); signed out, Details says how to report. */
@@ -225,11 +227,13 @@ function couponCard(v, opts = {}) {
     // "Remind me" for the moment the code ends (plan L48 R3): on the code's own page it sits with the other actions,
     // on a card it is a quiet link in the card's own line. Only when the end is known and still ahead.
     const remind = remindLink(v, { now: opts.now, shop: opts.shop });
-    return h`<article class="coupon cpn cpn--${v.status}" id="${v.id}">
+    // Its views (render/views.js): a card carries its ref and the count place; on its own page the place names the code.
+    const ref = couponRef(v);
+    return h`<article class="coupon cpn cpn--${v.status}" id="${v.id}"${k(opts.page ? '' : viewCard(ref))}>
 <div class="cpn-top"><strong class="cpn-off">${headline(v)}</strong>${isProductDeal(v) ? h`<span class="cpn-scope">One product</span>` : ''}${currency ? h`<span class="cpn-scope">${currency}</span>` : ''}</div>
 ${opts.page ? h`<h1 class="coupon-title">${title}</h1>` : h`<h3 class="cpn-title">${title}</h3>`}
 <div class="cpn-code"><code class="code" id="code-${v.id}">${v.code}</code>${k(kit.iconButton({ type: 'button', icon: 'copy', label: `Copy ${v.code}`, attrs: { 'data-ovk-copy': `#code-${v.id}`, hidden: true } }))}${opts.shopUrl ? k(kit.button({ href: opts.shopUrl, label: 'Shop', icon: 'open', kind: 'quiet', small: true, attrs: { rel: 'nofollow noopener', target: '_blank' } })) : ''}${opts.page && remind ? k(remind) : ''}</div>
-${statusLine(v)}
+${statusLine(v, viewCount(ref, { own: Boolean(opts.page) }))}
 ${!opts.page && remind ? h`<p class="meta">${k(remind)}</p>` : ''}
 ${restrictionChips(v.restrictions)}
 ${quickReport(v, opts)}
@@ -267,7 +271,7 @@ function home({ merchants, recent, q, results, total, showcase = false }) {
 <form method="get" action="/" class="search" role="search"><label class="sr-only" for="q">Shop name or domain</label><input id="q" name="q" type="search" value="${q || ''}" maxlength="60" placeholder="Shop name or domain, like amazon.com"> <button type="submit" class="primary">Search</button></form></section>
 ${q ? h`<h2>Shops matching “${q}”</h2>${results.length ? h`<ul class="chips">${results.map((m) => h`<li><a class="chip" href="/m/${m.slug}">${m.name}</a></li>`)}</ul>` : h`<p class="empty">No shop matches. <a href="/submit">Submit a code</a> for a new one.</p>`}` : ''}
 <section class="sc-sec" aria-labelledby="recent-h"><h2 id="recent-h">Recently added codes</h2>
-${recent.length ? h`<ul class="offers">${recent.map((r) => h`<li><a class="offer-title" href="/c/${r.coupon.id}">${r.coupon.title}</a><span class="offer-meta"><a href="/m/${r.merchant.slug}">${r.merchant.name}</a> ${statusBadge(r.coupon)}</span></li>`)}</ul>` : h`<p class="empty">No codes yet.</p>`}</section>
+${recent.length ? h`<ul class="offers">${recent.map((r) => { const ref = couponRef({ id: r.coupon.id, active: r.listed === true }); return h`<li${k(viewCard(ref))}><a class="offer-title" href="/c/${r.coupon.id}">${r.coupon.title}</a><span class="offer-meta"><a href="/m/${r.merchant.slug}">${r.merchant.name}</a> ${statusBadge(r.coupon)}${k(viewCount(ref))}</span></li>`; })}</ul>` : h`<p class="empty">No codes yet.</p>`}</section>
 ${shopsSection(merchants, total)}
 <p class="meta"><a href="/about">How statuses and confidence work</a> · <a href="/feed.xml">RSS</a> · <a href="/atom.xml">Atom</a> · <a href="/feed.json">JSON Feed</a></p>`;
 }
@@ -361,7 +365,8 @@ ${couponCard(v, { viewer, csrf, back, page: true, now, shop: m.name })}
 ${reportTrend(weeks)}
 <h2>Status history</h2>
 ${history.length ? h`<ol class="history">${history.map((x) => h`<li>${utc(new Date(x.created_at).toISOString())}: ${x.from_status ? h`${STATUS_LABEL[x.from_status] || x.from_status} to ` : ''}${STATUS_LABEL[x.to_status] || x.to_status}${x.confidence_after != null ? h`, confidence ${Math.round(x.confidence_after * 100)}%` : ''} <span class="meta">(${x.reason.startsWith('staff') ? 'staff' : x.reason.startsWith('service:') ? 'service' : x.reason})</span></li>`)}</ol>` : h`<p class="empty">No changes yet.</p>`}
-<p class="meta"><a href="/c/${v.id}.json">This code as JSON</a></p>`;
+<p class="meta"><a href="/c/${v.id}.json">This code as JSON</a></p>
+${k(viewOpen(couponRef(v)))}`;
 }
 
 function about({ confidence }) {

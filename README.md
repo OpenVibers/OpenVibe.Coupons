@@ -184,6 +184,19 @@ The code is in `server/domain/hosts.js` and `server/domain/psl.js`. The tests ar
 
 Sitemap entries carry lastmod from each code or shop page's latest change.
 
+**Views.** These come from `openvibe-shared/ov-views.js`. There is no counter here. Every card of a code in active
+results carries `data-ov-view="coupons:coupon:<id>"` and a `data-ov-view-count` place in its meta line. That covers the
+front page, a shop search, a shop's best code, its other codes and its product deals. The ref uses the same owner,
+type and id as the item's Search document. A code's page and an active shop's page carry the place for their own item
+and call `OpenVibeViews.open(ref)` once (`server/render/views.js`). A code that waits for review, ended or was taken
+down, and a pending or disabled shop, is not counted and shows no number. `open()` keeps the page's reading clock
+until `pagehide`, and a boosted move fires none. So once a page's clock runs, boost is stopped, and the move off that
+page is a normal load that ends the clock with the time actually spent there. If `ov-views.js` is still loading when the
+page is left, only the page shown when it arrives is opened, even when a boosted move came back to the same address.
+A page that a boosted move has already begun to leave is never opened, because `stop()` does not end a move whose fetch
+is under way. If its clock started before the move said so, the swap that still lands reloads the page shown, so
+`pagehide` ends the clock.
+
 ### Discoverability (roadmap §32)
 
 - Every page gets its robots meta, canonical and `X-Robots-Tag` from the `openvibe-publishing/seo`

@@ -200,7 +200,12 @@ function createPublicRoutes(ctx) {
         const q = typeof req.query.q === 'string' ? req.query.q.slice(0, 60) : '';
         if (!q) return await homePage(req, res);
         // A shop search: its matches, then the newest codes and every shop (noindex).
-        const recent = await Promise.all((await coupons.recentActive(12)).map(async (c) => ({ coupon: c, merchant: await merchants.byId(c.merchant_id) })));
+        // `listed`: the code is in active results on an active shop at this instant, so its card counts views (render/views.js).
+        const now = store.now();
+        const recent = await Promise.all((await coupons.recentActive(12)).map(async (c) => {
+            const merchant = await merchants.byId(c.merchant_id);
+            return { coupon: c, merchant, listed: Boolean(merchant && merchant.status === 'active' && confidence.isActive(c, now)) };
+        }));
         const shops = await merchants.listActive({ limit: 500 });
         const counts = await coupons.activeCounts(shops.map((m) => m.id));
         const list = shops.map((m) => ({ merchant: m, active: counts.get(m.id) || 0 }));

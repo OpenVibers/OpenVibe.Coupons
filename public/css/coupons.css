@@ -97,6 +97,8 @@ button.primary { background: var(--accent-strong, #2563eb); border-color: var(--
 .cp-card h3 a { color: var(--text-primary, #e6edf7); text-decoration: none; }
 .cp-card h3 a:hover { color: var(--accent-light, #60a5fa); text-decoration: underline; text-underline-offset: 3px; }
 .cp-card .meta { font-size: .84rem; }
+/* Views (render/views.js): after a dot in the line's size and colour; unseen while unknown */
+.cp-views{margin-left:.35em;white-space:nowrap}.cp-views:empty{display:none}.cp-views::before{content:'·'}
 .cp-via { margin-top: auto !important; }
 .cp-faq { display: grid; gap: 8px; margin-top: 14px; }
 .cp-faq details { border: 1px solid var(--border, #1f2d47); border-radius: 12px; background: var(--bg-card, #131c2e); padding: 0 16px; }
