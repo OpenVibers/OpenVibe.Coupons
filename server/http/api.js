@@ -7,7 +7,7 @@
  * Public lookup (the browser helper's two calls; anonymous allowed; CORS only for configured
  * extension origins; rate-limited per IP when anonymous, per install with a cpx_ token):
  *   GET  /merchants/resolve?host=        coupons.merchant.resolve  | scope coupons.lookup
- *   GET  /merchants/:id/coupons          coupons.coupon.lookup     | scope coupons.lookup
+ *   GET  /merchants/:id/coupons          coupons.coupon.lookup     | scope coupons.lookup  (?offset=, ?limit= up to 200)
  * Also public (no CORS):
  *   GET  /merchants/:id                  coupons.coupon.lookup     | scope coupons.lookup
  *   GET  /coupons/:id                    coupons.coupon.lookup     | scope coupons.lookup
@@ -36,6 +36,7 @@ const { ApiError, run, jsonBody } = require('./errors');
 const { hosts } = require('openvibe-publishing/ingest');
 const cache = require('openvibe-shared/cache-policy');
 const { fromExtension } = require('../domain/source-policy');
+const { pageQuery, nextPage } = require('./paging');
 
 const MOZ_EXTENSION_RE = /^moz-extension:\/\/[0-9a-f-]{36}$/;
 
@@ -103,21 +104,16 @@ function createApi(ctx) {
     const publicCache = (res) => res.set('Cache-Control', 'public, max-age=60');
 
     /**
-     * A merchant's active codes as views, and how many were withheld from this caller. A browser extension never gets
-     * a code its source keeps out of extensions (domain/source-policy.js); the count it sees is of the codes it gets,
-     * and `left_out` says how many its source's terms withheld.
+     * A merchant's active codes this caller may get, as a count. A browser extension never gets a code its source keeps
+     * out of extensions (domain/source-policy.js), so the count it sees is of the codes it gets.
      */
-    async function activeViewSet(m, req) {
-        const all = await Promise.all((await coupons.active(m.id)).map(async (c) => await coupons.view(c, { merchant: m })));
-        const served = req && fromExtension(req) ? all.filter((v) => !v.extension_excluded) : all;
-        return { served, left_out: all.length - served.length };
+    async function activeCodesFor(m, req) {
+        if (!(req && fromExtension(req))) return await coupons.activeCount(m.id);
+        return (await coupons.activeOfMerchant(m.id, { limit: 0, extension: true })).total;
     }
 
-    async function activeViews(m, req) {
-        return (await activeViewSet(m, req)).served;
-    }
-
-    async function merchantView(m, req = null) {
+    /** `activeCodes`, when the caller already counted them in the same read as its codes, is used as is. */
+    async function merchantView(m, req = null, { activeCodes = null } = {}) {
         return {
             id: m.id,
             slug: m.slug,
@@ -125,7 +121,7 @@ function createApi(ctx) {
             homepage_url: m.homepage_url,
             url: publication.merchantUrl(m),
             domains: (await merchants.domains(m)).map((d) => ({ host: d.host, include_subdomains: Boolean(d.include_subdomains), path_prefix: d.path_prefix || null })),
-            active_codes: req && fromExtension(req) ? (await activeViews(m, req)).length : await coupons.activeCount(m.id),
+            active_codes: activeCodes ?? await activeCodesFor(m, req),
             hints: (await coupons.merchantHints(m.id)).map((h) => h.text),
         };
     }
@@ -168,8 +164,23 @@ function createApi(ctx) {
     router.get('/merchants/:id/coupons', lookupCors, lookupLimiter, guard(CAPABILITIES.COUPON_LOOKUP, { scope: SCOPES.LOOKUP }), reads, run(async (req, res) => {
         const m = await activeMerchant(req.params.id);
         publicCache(res);
-        const { served, left_out } = await activeViewSet(m, req);
-        return { merchant: await merchantView(m, req), coupons: served, left_out };
+        const { offset, limit } = pageQuery(req.query);
+        const extension = fromExtension(req);
+        const page = await coupons.activeOfMerchant(m.id, { offset, limit, extension });
+        const views = await Promise.all(page.rows.map(async (c) => await coupons.view(c, { merchant: m })));
+        // The page was chosen before each view read its code's sources again: a source that forbids extensions and
+        // arrived in between still keeps the code out, and it counts as held back, not as one this caller may get.
+        const served = extension ? views.filter((v) => !v.extension_excluded) : views;
+        const late = views.length - served.length;
+        const total = page.total - late, left_out = page.left_out + late;
+        return {
+            merchant: await merchantView(m, req, { activeCodes: total }),
+            coupons: served,
+            // `total` counts every code this caller may get, not only this page; `left_out` every code its source's
+            // terms withheld from it (a browser extension), on any page; `next` is null on the last page.
+            left_out, total, offset, limit,
+            next: nextPage(`${config.baseUrl}/api/v1/merchants/${encodeURIComponent(m.id)}/coupons`, { offset, limit, shown: served.length, total }),
+        };
     }));
 
     router.get('/merchants/:id', lookupLimiter, guard(CAPABILITIES.COUPON_LOOKUP, { scope: SCOPES.LOOKUP }), reads, run(async (req, res) => {

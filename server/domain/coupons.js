@@ -32,7 +32,7 @@ const confidence = require('./confidence');
 const weekly = require('./weekly');
 const { hosts } = require('openvibe-publishing/ingest');
 
-const { attributionOf, hidesFromExtension } = require('./source-policy');
+const { attributionOf, hidesFromExtension, EXTENSION_HIDDEN_SQL, EXTENSION_SOURCE_KEYS } = require('./source-policy');
 
 const ACTIVE_SQL = `c.review_state = 'published' AND c.status NOT IN ('expired','disabled')
                     AND (c.expires_at IS NULL OR c.expires_at > @now) AND m.status = 'active'`;
@@ -217,14 +217,17 @@ function createCoupons({ store, merchants, publication, outbox = null }) {
         allActive: db.prepare(`SELECT c.* FROM coupons c JOIN coupon_merchants m ON m.id = c.merchant_id WHERE ${ACTIVE_SQL} ORDER BY c.created_at DESC LIMIT 50000`),
         activePage: db.prepare(`SELECT c.* FROM coupons c JOIN coupon_merchants m ON m.id = c.merchant_id WHERE ${ACTIVE_SQL} ORDER BY c.id LIMIT @limit OFFSET @offset`),
         allPage: db.prepare('SELECT c.* FROM coupons c ORDER BY c.id LIMIT @limit OFFSET @offset'),
-        // One page of a shop's active codes for /m/<slug>.json, in the store page's order with the id last, so a page
-        // read after the one before it neither repeats nor skips a code (the plain `active` list stops at 200), and the
-        // count of all of them. One statement, so one snapshot: a code added or withdrawn while it runs is in both the
-        // rows and the count or in neither. A page past the end is one row with page_total and no code (id NULL).
-        activeOfMerchantPage: db.prepare(`WITH a AS (SELECT c.*, ROW_NUMBER() OVER (ORDER BY CASE c.status WHEN 'reported_working' THEN 0 WHEN 'unknown' THEN 1 ELSE 2 END,
-                                                                                         COALESCE(c.last_worked_at, 0) DESC, c.created_at DESC, c.id) AS page_pos
-                                                       FROM coupons c JOIN coupon_merchants m ON m.id = c.merchant_id WHERE c.merchant_id = @merchant AND ${ACTIVE_SQL})
-                                          SELECT n.page_total, a.* FROM (SELECT COUNT(*) AS page_total FROM a) n
+        // One page of a shop's active codes for /m/<slug>.json and /api/v1/merchants/<id>/coupons, in the store page's
+        // order with the id last, so a page read after the one before it neither repeats nor skips a code (the plain
+        // `active` list stops at 200), and the count of all of them. For a browser extension (@extension) the codes its
+        // source keeps out of extensions are not numbered or counted, and left_out says how many they are. One
+        // statement, so one snapshot: a code added or withdrawn while it runs is in the rows and the counts or in none.
+        // A page past the end is one row with page_total, left_out and no code (id NULL).
+        activeOfMerchantPage: db.prepare(`WITH f AS (SELECT c.*, CASE WHEN @extension::boolean THEN ${EXTENSION_HIDDEN_SQL} ELSE false END AS ext_hidden
+                                                       FROM coupons c JOIN coupon_merchants m ON m.id = c.merchant_id WHERE c.merchant_id = @merchant AND ${ACTIVE_SQL}),
+                                               a AS (SELECT c.*, ROW_NUMBER() OVER (ORDER BY ${ACTIVE_ORDER}) AS page_pos FROM f c WHERE NOT c.ext_hidden)
+                                          SELECT n.page_total, n.left_out, a.* FROM (SELECT (SELECT COUNT(*) FROM a) AS page_total,
+                                                                                            (SELECT COUNT(*) FROM f WHERE f.ext_hidden) AS left_out) n
                                           LEFT JOIN a ON a.page_pos > @offset AND a.page_pos <= @end
                                           ORDER BY a.page_pos`),
         dueExpiry: db.prepare(`SELECT id FROM coupons WHERE expires_at IS NOT NULL AND expires_at <= ? AND status NOT IN ('expired','disabled') LIMIT 500`),
@@ -678,14 +681,18 @@ function createCoupons({ store, merchants, publication, outbox = null }) {
         /** One page of every code, any status (scripts/subscribe.js --reconcile: a code that left active results gets its tombstone). */
         allPage: async ({ limit = 200, offset = 0 } = {}) => await q.allPage.all({ limit, offset }),
         /**
-         * One page of a shop's active codes and how many it has in all (the JSON twin of its page, /m/<slug>.json), read
-         * together in one statement so the rows and the total always describe the same set of codes.
+         * One page of a shop's active codes and how many it has in all (the JSON twin of its page, /m/<slug>.json, and
+         * the API's /merchants/<id>/coupons), read together in one statement so the rows and the counts always describe
+         * the same set of codes. With `extension` the codes whose source keeps them out of browser extensions are not in
+         * the rows or the total, and `left_out` counts them (always 0 without it).
          */
-        async activeOfMerchant(merchantId, { limit = 200, offset = 0 } = {}) {
-            const found = await q.activeOfMerchantPage.all({ merchant: merchantId, now: store.now(), offset, end: offset + limit });
+        async activeOfMerchant(merchantId, { limit = 200, offset = 0, extension = false } = {}) {
+            const found = await q.activeOfMerchantPage.all({ merchant: merchantId, now: store.now(), offset, end: offset + limit,
+                extension: Boolean(extension), ext_keys: [...EXTENSION_SOURCE_KEYS] });
             const total = Number(found.length ? found[0].page_total : 0) || 0;
-            const rows = found.filter((r) => r.id != null).map(({ page_total, page_pos, ...c }) => c);
-            return { rows, total };
+            const left_out = Number(found.length ? found[0].left_out : 0) || 0;
+            const rows = found.filter((r) => r.id != null).map(({ page_total, left_out: _l, page_pos, ext_hidden, ...c }) => c);
+            return { rows, total, left_out };
         },
         pendingReview: async () => await q.pendingReview.all(),
         pendingOfMerchant: async (merchantId) => (await q.byMerchantPending.all(merchantId)).map((r) => r.id),
