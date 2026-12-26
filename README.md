@@ -189,7 +189,9 @@ results carries `data-ov-view="coupons:coupon:<id>"` and a `data-ov-view-count` 
 front page, a shop search, a shop's best code, its other codes and its product deals. The ref uses the same owner,
 type and id as the item's Search document. A code's page and an active shop's page carry the place for their own item
 and call `OpenVibeViews.open(ref)` once (`server/render/views.js`). A code that waits for review, ended or was taken
-down, and a pending or disabled shop, is not counted and shows no number.
+down, and a pending or disabled shop, is not counted and shows no number. `open()` keeps the page's reading clock
+until `pagehide`, and a boosted move fires none. So once a page's clock runs, boost is stopped, and the move off that
+page is a normal load that ends the clock with the time actually spent there.
 
 ### Discoverability (roadmap §32)
 

@@ -116,10 +116,12 @@ async function submitCode(t, user, slug, code, title, extra = {}) {
             const run = (window, byId = {}) => {
                 const added = [];
                 const document = {
+                    addEventListener() {},
                     getElementById: (id) => byId[id] || null,
                     createElement: () => { const l = {}; return { listeners: l, addEventListener: (type, fn) => { l[type] = fn; } }; },
                     head: { appendChild: (el) => added.push(el) },
                 };
+                if (!window.addEventListener) window.addEventListener = () => {};
                 vm.runInNewContext(src, { window, document });
                 return added;
             };
@@ -145,6 +147,98 @@ async function submitCode(t, user, slug, code, title, extra = {}) {
             w2.OpenVibeViews = { open: (r) => third.push({ ...r }) };
             loader.listeners.load();
             assert.deepStrictEqual(third, [want]);
+        });
+
+        await check('boost-leaves-old-view: a page left by a boosted move ends its reading clock on the move, not while the next page is shown', async () => {
+            const scriptOf = (html) => /<script>(\(function\(\)\{var r=[\s\S]*?)<\/script>/.exec(html)[1];
+            const shopSrc = scriptOf((await t.get(`/m/${shop.slug}`)).text);
+            const codeSrc = scriptOf((await t.get(`/c/${save}`)).text);
+            const A = { service: 'coupons', kind: 'merchant', id: shop.id };
+            const B = { service: 'coupons', kind: 'coupon', id: save };
+            // A browser tab: a clock, the reading clocks ov-views.js keeps (open: 0 s at once, 5 s of visible time,
+            // the final time on pagehide and only then), and boost.js's controller (a swap in the same document fires
+            // no pagehide; once stopped, a move is a normal load: pagehide here, then the next page's own document).
+            let now = 0;
+            const sent = [];
+            const clocks = [];
+            const tab = { reloads: 0, stops: 0 };
+            const on = () => { const l = {}; return { l, addEventListener: (type, fn) => { (l[type] = l[type] || []).push(fn); }, fire: (type) => (l[type] || []).splice(0).forEach((fn) => fn()) }; };
+            function page(path, { boostReady = true } = {}) {
+                const win = on();
+                const doc = on();
+                const window = { location: { pathname: path, search: '', reload: () => { tab.reloads++; } }, addEventListener: win.addEventListener };
+                window.OpenVibeViews = {
+                    open(r) {
+                        const c = { ref: { ...r }, at: now, five: false, ended: false };
+                        clocks.push(c);
+                        sent.push({ ref: c.ref, seconds: 0 });
+                        win.addEventListener('pagehide', () => { c.ended = true; sent.push({ ref: c.ref, seconds: now - c.at }); });
+                    },
+                };
+                const controller = {
+                    stopped: false,
+                    stop() { this.stopped = true; tab.stops++; },
+                    go(to, src) {
+                        if (this.stopped) { win.fire('pagehide'); return page(to).run(src); }
+                        window.location.pathname = to;   // boost.js: pushState, swap <main>, run its inline scripts
+                        vm.runInNewContext(src, { window, document });
+                        return p;
+                    },
+                };
+                const boostOn = () => { window.OVBoost = { controller }; };
+                if (boostReady) boostOn();
+                const document = { addEventListener: doc.addEventListener, getElementById: () => null, createElement: () => ({ addEventListener() {} }), head: { appendChild() {} } };
+                const p = {
+                    window, controller, win, doc,
+                    run(src) { vm.runInNewContext(src, { window, document }); return p; },
+                    parsed() { boostOn(); doc.fire('DOMContentLoaded'); win.fire('load'); return p; },
+                };
+                return p;
+            }
+            const advance = (to) => {
+                now = to;
+                for (const c of clocks) if (!c.ended && !c.five && now - c.at >= 5) { c.five = true; sent.push({ ref: c.ref, seconds: 5 }); }
+            };
+            const of = (r) => sent.filter((e) => e.ref.kind === r.kind && e.ref.id === r.id).map((e) => e.seconds);
+
+            // The shop's page opened at load (boost.js is deferred), left at 1 s for the code by a link, the code shown until 5 s.
+            const a = page(`/m/${shop.slug}`, { boostReady: false }).run(shopSrc).parsed();
+            assert.strictEqual(a.controller.stopped, true, "boost still swaps the shop's page away while its clock runs");
+            advance(1);
+            a.controller.go(`/c/${save}`, codeSrc);
+            advance(5);
+            assert.deepStrictEqual(of(A), [0, 1], "the shop's page kept counting while the code was shown");
+            advance(6);
+            assert.deepStrictEqual(of(B), [0, 5], 'the code counts its own time from its own load');
+
+            // Boosted onto the shop's page from a page with no clock: held at once, so the move off it is a normal load.
+            sent.length = 0; clocks.length = 0; now = 0;
+            const home = page('/');
+            home.controller.go(`/m/${shop.slug}`, shopSrc);
+            assert.strictEqual(home.controller.stopped, true, "boost not held after a boosted move onto the shop's page");
+            assert.deepStrictEqual(of(A), [0]);
+            // Back to the front page (boost had pushed it) loads it; a step within the page does not.
+            home.window.location.pathname = `/m/${shop.slug}`;
+            home.win.l.popstate.forEach((fn) => fn());
+            assert.strictEqual(tab.reloads, 0, 'a step within the page reloads it');
+            home.window.location.pathname = '/';
+            home.win.l.popstate.forEach((fn) => fn());
+            assert.strictEqual(tab.reloads, 1, 'Back after the hold leaves the shop page shown under the front page\'s address');
+
+            // ov-views.js still loading when the page is left by a boosted move: the old page is not opened on the new one.
+            sent.length = 0; clocks.length = 0;
+            const loaders = [];
+            const late = page(`/m/${shop.slug}`);
+            const lateDoc = { addEventListener: late.doc.addEventListener, getElementById: () => null, createElement: () => { const el = { addEventListener: (type, fn) => { el[type] = fn; } }; loaders.push(el); return el; }, head: { appendChild() {} } };
+            const views = late.window.OpenVibeViews;
+            delete late.window.OpenVibeViews;
+            vm.runInNewContext(shopSrc, { window: late.window, document: lateDoc });
+            assert.strictEqual(loaders.length, 1);
+            late.window.location.pathname = '/';   // boost moved on to a page with no clock
+            late.window.OpenVibeViews = views;
+            loaders[0].load();
+            assert.deepStrictEqual(sent, [], 'the shop was opened on the page shown after it');
+            assert.strictEqual(late.controller.stopped, false, 'boost held for a page that was never opened');
         });
     } finally {
         await t.close();

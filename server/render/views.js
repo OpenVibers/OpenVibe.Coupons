@@ -15,7 +15,13 @@
  *     <span data-ov-view-count> in its meta line, which fills itself with the eye and the number; a number that
  *     cannot be read leaves it empty (and unseen), never 0.
  *   - A page that is opened calls OpenVibeViews.open(ref) once, from an inline script in the page's own body, so a
- *     boosted move (openvibe-shared/boost runs the new body's inline scripts once) counts the new page once too.
+ *     boosted move (openvibe-shared/boost runs the new body's inline scripts once) onto it counts it once too.
+ *   - open() keeps the page's reading clock (5 s, 60 s, the final time) until pagehide and has no way to end it sooner
+ *     (Shared 4.531), and a boosted swap fires no pagehide: the clock of a shop's page left by a boosted move to a code
+ *     kept counting while the code was shown. So once a page's clock runs, boost is stopped (OVBoost.controller.stop()):
+ *     the move off the page is a normal load, whose pagehide ends the clock with the time spent on that page. Back or
+ *     Forward to another address then loads it (boost's pushed entries would otherwise leave this page shown); a step
+ *     within the page (#part) stays. An ov-views.js that loads after the page was already left opens nothing.
  */
 const ovServe = require('openvibe-shared/serve');
 
@@ -33,15 +39,16 @@ const viewCard = (ref) => (ref ? ` data-ov-view="${esc(ref)}"` : '');
 const viewCount = (ref, { own = false } = {}) => (ref ? `<span class="cp-views" data-ov-view-count${own ? `="${esc(ref)}"` : ''}></span>` : '');
 
 /**
- * The page's one open: OpenVibeViews.open(ref) as soon as ov-views.js is there. The script is loaded under the id the
- * shared navbar's loader uses, so the navbar never loads a second copy (and this one is not added when it already did).
+ * The page's one open: OpenVibeViews.open(ref) as soon as ov-views.js is there, then boost is held (see above). The
+ * script is loaded under the id the shared navbar's loader uses, so the navbar never loads a second copy (and this one
+ * is not added when it already did). boost.js is deferred: on a page opened at load it is held at DOMContentLoaded.
  */
 function viewOpen(ref) {
     if (!ref) return '';
     const [service, kind, id] = ref.split(':');
     const data = JSON.stringify({ service, kind, id }).replace(/</g, '\\u003c');
     const src = JSON.stringify(ovServe.url('ov-views.js')).replace(/</g, '\\u003c');
-    return `<script>(function(){var r=${data},w=window,d=document;function go(){var v=w.OpenVibeViews;if(!v||typeof v.open!=="function")return false;v.open(r);return true}if(go())return;var s=d.getElementById("ov-views-loader");if(!s){s=d.createElement("script");s.id="ov-views-loader";s.async=true;s.src=${src};d.head.appendChild(s)}s.addEventListener("load",go,{once:true})})();</script>`;
+    return `<script>(function(){var r=${data},w=window,d=document,at=here(),done=false,held=false;function here(){try{return w.location.pathname+w.location.search}catch(e){return""}}function hold(){if(held)return;var b=w.OVBoost&&w.OVBoost.controller;if(!b||typeof b.stop!=="function")return;b.stop();held=true;w.addEventListener("popstate",function(){if(here()!==at)w.location.reload()})}function go(){if(done)return true;var v=w.OpenVibeViews;if(!v||typeof v.open!=="function")return false;done=true;if(here()!==at)return true;v.open(r);hold();if(!held){d.addEventListener("DOMContentLoaded",hold,{once:true});w.addEventListener("load",hold,{once:true})}return true}if(go())return;var s=d.getElementById("ov-views-loader");if(!s){s=d.createElement("script");s.id="ov-views-loader";s.async=true;s.src=${src};d.head.appendChild(s)}s.addEventListener("load",go,{once:true})})();</script>`;
 }
 
 module.exports = { couponRef, merchantRef, viewCard, viewCount, viewOpen };
