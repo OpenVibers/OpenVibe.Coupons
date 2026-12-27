@@ -21,9 +21,12 @@
  *                         fields.expires when the item states one, otherwise unknown
  *   anything else         HELD in coupon_import_holds with the reason (no_merchant, not_a_coupon,
  *                         no_code, expired, invalid, not_selected) — never silently dropped;
- *                         no_merchant holds are retried every run (staff add the merchant)
+ *                         no_merchant holds are retried on the scheduled run, and on an event's run
+ *                         only once a merchant or domain was added or changed since the last retry
  * Imported codes wait for staff review unless COUPONS_SOURCES_AUTO_PUBLISH=true.
  * A failed fetch changes nothing and is recorded in import_state.last_error.
+ * One run at a time: a run asked for while one is going (the timer, or an event) marks one more run to follow it
+ * and returns { queued: true }; however many ask, one more run follows.
  */
 const { createSourcesClient, createChangeCursor, pullChanges, hosts } = require('openvibe-publishing/ingest');
 
@@ -55,6 +58,12 @@ function createSourcesImporter({ store, config, merchants, coupons, fetchImpl = 
         retryable: db.prepare("SELECT item FROM coupon_import_holds WHERE resolved_at IS NULL AND reason = 'no_merchant' ORDER BY updated_at LIMIT 100"),
         open: db.prepare('SELECT item_id, source_key, reason, detail, attempts, created_at, updated_at FROM coupon_import_holds WHERE resolved_at IS NULL ORDER BY updated_at DESC LIMIT 200'),
         openCount: db.prepare('SELECT COUNT(*) AS n FROM coupon_import_holds WHERE resolved_at IS NULL'),
+        // What a no_merchant hold can match (merchants.resolve and byName): it changes when one is added, approved,
+        // disabled or gets a domain.
+        merchantsMark: db.prepare(`SELECT (SELECT COUNT(*) FROM coupon_merchants WHERE status IN ('active','pending')) AS n,
+                                          (SELECT MAX(updated_at) FROM coupon_merchants WHERE status IN ('active','pending')) AS at,
+                                          (SELECT COUNT(*) FROM coupon_merchant_domains) AS dn,
+                                          (SELECT MAX(id) FROM coupon_merchant_domains) AS d`),
     };
     let ensured = false;   // the state row, written on the first run (not at construction: the factory stays synchronous)
     const ensureState = async () => { if (!ensured) { await q.ensure.run(STATE_KEY); ensured = true; } };
@@ -107,8 +116,37 @@ function createSourcesImporter({ store, config, merchants, coupons, fetchImpl = 
     /** Coupons' outcome → the chassis' per-item contract. */
     const chassisOutcome = (o) => (o === 'withdrawn' ? 'removed' : o.startsWith('held:') ? 'hold' : 'applied');
 
-    /** One import run. → { outcomes: {…}, cursor } or { error } */
-    async function run({ maxPages = 10 } = {}) {
+    let running = false;
+    let again = null;          // the one run that follows the one going: { maxPages, scheduled }
+    let stopped = false;
+    let retriedAt = null;      // merchantsMark when the no_merchant holds were last retried
+
+    const markOf = (r) => JSON.stringify([Number(r.n), r.at == null ? null : Number(r.at), Number(r.dn), r.d == null ? null : Number(r.d)]);
+
+    /**
+     * One import run. trigger 'schedule' (the timer; the default) or 'event' (a new Sources item).
+     * → { outcomes: {…}, cursor } or { error }, or { queued: true } when a run is going and this one will follow it.
+     */
+    async function run({ maxPages = 10, trigger = 'schedule' } = {}) {
+        const scheduled = trigger !== 'event';
+        if (stopped) return { stopped: true };
+        if (running) {
+            again = { maxPages: Math.max(maxPages, again ? again.maxPages : 0), scheduled: scheduled || Boolean(again && again.scheduled) };
+            return { queued: true };
+        }
+        running = true;
+        try {
+            const r = await runOnce({ maxPages, scheduled });
+            while (again && !stopped) {
+                const next = again;
+                again = null;
+                try { await runOnce(next); } catch (err) { log.warn('[Coupons] Sources import rerun failed:', err.message); }
+            }
+            return r;
+        } finally { running = false; }
+    }
+
+    async function runOnce({ maxPages, scheduled }) {
         await ensureState();
         if (!enabled) return { disabled: true };
         const outcomes = {};
@@ -118,7 +156,13 @@ function createSourcesImporter({ store, config, merchants, coupons, fetchImpl = 
                 db, cursor, source, name: CURSOR_NAME, maxPages, pageSize: 100,
                 apply: async (item, t) => { const o = await handle(item, t); count(o); return chassisOutcome(o); },
             });
-            for (const { item } of await q.retryable.all()) count(`retry:${await store.tx(async (t) => await handle(JSON.parse(item), t))}`);
+            // A no_merchant hold can only import once a merchant it names exists: an event's run retries them only
+            // when the merchants changed since the last retry (read before it, so a change during it is seen next time).
+            const mark = markOf(await q.merchantsMark.get());
+            if (scheduled || mark !== retriedAt) {
+                for (const { item } of await q.retryable.all()) count(`retry:${await store.tx(async (t) => await handle(JSON.parse(item), t))}`);
+                retriedAt = mark;
+            }
             await q.ok.run(store.now(), store.now(), STATE_KEY);
             return { outcomes, cursor: r.after };
         } catch (err) {
@@ -131,6 +175,8 @@ function createSourcesImporter({ store, config, merchants, coupons, fetchImpl = 
     return {
         enabled,
         run,
+        /** No new run, and the one marked to follow the run going is dropped. */
+        stop() { stopped = true; again = null; },
         state: async () => ({ ...(await q.state.get(STATE_KEY) || { key: STATE_KEY }), cursor: await cursor.get(CURSOR_NAME) }),
         holds: async () => await q.open.all(),
         holdCount: async () => (await q.openCount.get()).n,

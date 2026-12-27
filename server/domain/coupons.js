@@ -47,6 +47,7 @@ const ZERO_DECIMAL = new Set(['JPY', 'KRW', 'VND', 'CLP', 'ISK', 'UGX', 'XAF', '
 const THREE_DECIMAL = new Set(['BHD', 'KWD', 'OMR', 'JOD', 'TND', 'IQD', 'LYD']);
 const FORBIDDEN_FIELDS = ['status', 'confidence', 'verified', 'working', 'valid', 'validity'];
 const DAY = 24 * 60 * 60 * 1000;
+const DECAY_BATCH = 2000;   // codes the decay sweep recomputes per run, walking all of them in id order
 
 const exponent = (cur) => (ZERO_DECIMAL.has(cur) ? 0 : THREE_DECIMAL.has(cur) ? 3 : 2);
 const text = (v, max) => (v == null ? '' : String(v).replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, '').trim().slice(0, max));
@@ -231,8 +232,13 @@ function createCoupons({ store, merchants, publication, outbox = null }) {
                                           LEFT JOIN a ON a.page_pos > @offset AND a.page_pos <= @end
                                           ORDER BY a.page_pos`),
         dueExpiry: db.prepare(`SELECT id FROM coupons WHERE expires_at IS NOT NULL AND expires_at <= ? AND status NOT IN ('expired','disabled') LIMIT 500`),
-        decaying: db.prepare(`SELECT DISTINCT c.id FROM coupons c LEFT JOIN coupon_validation_reports r ON r.coupon_id = c.id
-                              WHERE c.status NOT IN ('expired','disabled') AND (c.confidence IS NOT NULL OR c.status <> 'unknown' OR r.updated_at > ?) LIMIT 2000`),
+        // The codes whose status or confidence can still move with time, in id order after @after: the sweep walks them
+        // all, DECAY_BATCH a run, so a shop past the batch is reached too (one fixed set of 2000 kept coming back).
+        decaying: db.prepare(`SELECT c.id FROM coupons c
+                              WHERE c.id > @after AND c.status NOT IN ('expired','disabled')
+                                AND (c.confidence IS NOT NULL OR c.status <> 'unknown'
+                                     OR EXISTS (SELECT 1 FROM coupon_validation_reports r WHERE r.coupon_id = c.id AND r.updated_at > @since))
+                              ORDER BY c.id LIMIT @limit`),
         pendingReview: db.prepare(`SELECT c.* FROM coupons c WHERE c.review_state = 'pending' AND c.status <> 'disabled' ORDER BY c.created_at LIMIT 200`),
         setReview: db.prepare("UPDATE coupons SET review_state = 'published', updated_at = ? WHERE id = ? AND review_state = 'pending'"),
         watchers: db.prepare('SELECT subject FROM coupon_watches WHERE merchant_id = ? ORDER BY created_at LIMIT 1000'),
@@ -254,6 +260,7 @@ function createCoupons({ store, merchants, publication, outbox = null }) {
     };
 
     const get = async (id) => await q.byId.get(String(id || ''));
+    let decayCursor = '';   // the last code the decay sweep recomputed ('' = start from the first)
 
     async function restrictionsOf(id) { return await q.restrictions.all(id); }
 
@@ -340,9 +347,12 @@ function createCoupons({ store, merchants, publication, outbox = null }) {
      * change in coupon_status_history, emit events and Search documents.
      * forceStatus: 'disabled' | 'expired' | 'unknown' (re-enable) for staff/service changes.
      */
-    async function recompute(id, { reason, actor = 'system', forceStatus = null, traceparent } = {}) {
+    async function recompute(id, opts = {}) { return (await recomputed(id, opts)).after; }
+
+    /** recompute, with the row it started from: → { before, after } (both null for no such code). */
+    async function recomputed(id, { reason, actor = 'system', forceStatus = null, traceparent } = {}) {
         const before = await get(id);
-        if (!before) return null;
+        if (!before) return { before: null, after: null };
         const now = store.now();
         let base = before;
         if (forceStatus === 'disabled') base = { ...before, status: 'disabled' };
@@ -352,7 +362,7 @@ function createCoupons({ store, merchants, publication, outbox = null }) {
         const ev = confidence.evaluate(base, reports, { merchantEvidence: Boolean(await q.merchantEvidence.get(id)), now });
         const statusChanged = ev.status !== before.status;
         const confChanged = ev.confidence !== before.confidence;
-        if (!statusChanged && !confChanged && !forceStatus) return before;
+        if (!statusChanged && !confChanged && !forceStatus) return { before, after: before };
         let expiredAt = null;
         if (ev.status === 'expired') expiredAt = before.status === 'expired' && before.expired_at ? before.expired_at : (before.expires_at != null && before.expires_at <= now ? before.expires_at : now);
         await q.update.run({
@@ -371,7 +381,7 @@ function createCoupons({ store, merchants, publication, outbox = null }) {
             await publication.emit('coupons.confidence.changed', { type: 'coupon', id }, { merchant_id: after.merchant_id, from: before.confidence, to: after.confidence, status: after.status }, { traceparent });
         }
         await syncIndex(after, { traceparent });
-        return after;
+        return { before, after };
     }
 
     async function addSource(couponId, merchant, { kind, evidence_url = null, sources_item_id = null, sources_item_rev = null, source_key = null, retrieved_at = null, ai_run_id = null, submitted_by = null }) {
@@ -551,11 +561,20 @@ function createCoupons({ store, merchants, publication, outbox = null }) {
             const after = await store.tx(async () => await recompute(id, { reason: 'expiry', actor: 'system' }));
             if (after && after.status === 'expired') expired.push(id);
         }
-        for (const { id } of await q.decaying.all(now - (confidence.WINDOW_DAYS + 1) * DAY)) {
-            const before = await get(id);
-            const after = await store.tx(async () => await recompute(id, { reason: 'decay', actor: 'system' }));
-            if (after && before && (after.status !== before.status || after.confidence !== before.confidence)) changed.push(id);
+        const since = now - (confidence.WINDOW_DAYS + 1) * DAY;
+        const after = decayCursor;
+        let due = await q.decaying.all({ after, since, limit: DECAY_BATCH });
+        // Past the last id the walk starts again from the first, up to the codes this run began after.
+        if (due.length < DECAY_BATCH && after) {
+            due = due.concat((await q.decaying.all({ after: '', since, limit: DECAY_BATCH - due.length })).filter((r) => r.id <= after));
         }
+        for (const { id } of due) {
+            const r = await store.tx(async () => await recomputed(id, { reason: 'decay', actor: 'system' }));
+            if (r.after && r.before && (r.after.status !== r.before.status || r.after.confidence !== r.before.confidence)) changed.push(id);
+            decayCursor = id;
+        }
+        // A short run reached every code: the next one starts from the first.
+        if (due.length < DECAY_BATCH) decayCursor = '';
         return { expired, changed };
     }
 
