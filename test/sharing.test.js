@@ -56,6 +56,7 @@ const { createPublicRoutes } = require('../server/http/public');
             assert.ok(mine.text.includes('data-ov-share-sheet') && mine.text.includes('data-kind="watchlist"'));
             assert.ok(mine.text.includes('ov-share.js'));
             assert.ok(mine.text.includes('Acme Outdoors'));
+            assert.ok(mine.text.includes('Private to you.'), 'an Only me list says it is private');
             const other = await t.get(`/watching/${kim.subject}`, { as: bo });
             assert.strictEqual(other.status, 404);
             assert.ok(!other.text.includes('Acme Outdoors'), 'the list is never shown to somebody else');
@@ -71,6 +72,9 @@ const { createPublicRoutes } = require('../server/http/public');
             assert.ok(guest.text.includes('Anyone with the link'));
             assert.ok(!guest.text.includes('data-ov-share-sheet'), 'a reader gets no Share sheet');
             assert.ok(!guest.text.includes('action="/watching/defaults"'), 'a reader changes nothing');
+            const own = await t.get('/watching', { as: kim });
+            assert.ok(own.text.includes('Anyone with the link can open this list.'), 'the owner reads who can open it');
+            assert.ok(!own.text.includes('Private to you'), 'a link list never says it is private');
         });
 
         await check('Specific people: a viewer reads, a stranger gets the gate', async () => {
@@ -79,6 +83,9 @@ const { createPublicRoutes } = require('../server/http/public');
             const viewer = await t.get(`/watching/${kim.subject}`, { as: bo });
             assert.strictEqual(viewer.status, 200, viewer.text);
             assert.ok(viewer.text.includes('Specific people'));
+            const own = await t.get('/watching', { as: kim });
+            assert.ok(own.text.includes('Specific people can open this list.'), 'the owner reads who can open it');
+            assert.ok(!own.text.includes('Private to you'), 'a Specific people list never says it is private');
             const stranger = t.network.addUser('di');
             const gate = await t.get(`/watching/${kim.subject}`, { as: stranger });
             assert.strictEqual(gate.status, 404);
@@ -93,6 +100,7 @@ const { createPublicRoutes } = require('../server/http/public');
             assert.deepStrictEqual(await audienceRow(kim.subject), { audience: 'link' });
             const own = await t.get('/watching', { as: kim });
             assert.ok(own.text.includes('Who can open your list'), 'the default is on the product page');
+            assert.ok(own.text.includes('Anyone with the link can open this list.') && !own.text.includes('Private to you'), 'the Save moves the line too');
         });
 
         await check('a list is never on a gathered page: not the sitemap, not llms.txt', async () => {

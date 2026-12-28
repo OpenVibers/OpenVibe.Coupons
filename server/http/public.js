@@ -13,7 +13,7 @@
  *   POST /m/:slug/watch             watch / stop watching (signed in, form token)
  *   GET  /submit, POST /submit      submit a code (signed in, form token)
  *   GET  /connect-extension         create / revoke browser-helper tokens (signed in, form token)
- *   GET  /watching                  your watched shops (private)
+ *   GET  /watching                  your watched shops (your own session)
  *   GET  /staff …                   review and moderation (Network admins, COUPONS_STAFF_SUBJECTS)
  *
  * Caching: only pages rendered for an ANONYMOUS visitor with status 200 are `public, max-age=60`;
