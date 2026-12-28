@@ -89,7 +89,8 @@ const { boot, check, done } = require('./helpers/boot');
         const blocks = [...page.matchAll(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/g)];
         assert.strictEqual(blocks.length, 1, 'exactly one JSON-LD script');
         const graph = JSON.parse(blocks[0][1])['@graph'];
-        assert.deepStrictEqual(graph.map((b) => b['@type']).sort(), ['BreadcrumbList', 'WebPage']);
+        // Plus OpenVibe's Organization and the site's WebSite, which every page names (openvibe-shared 4.562.0, the owner 12-27).
+        assert.deepStrictEqual(graph.map((b) => b['@type']).sort(), ['BreadcrumbList', 'Organization', 'WebPage', 'WebSite']);
         const json = (await t.get(`/c/${codeId}.json`)).json();
         assert.strictEqual(json.coupon.code, 'VEG5');
         assert.strictEqual(json.indexability.indexable, true);

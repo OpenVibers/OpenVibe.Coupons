@@ -139,7 +139,7 @@ function createPublicRoutes(ctx) {
         if (!v) return nodes;
         const product = offer.productOf(v, { merchant: { name: m.name, url: publication.merchantUrl(m) }, now: store.now() });
         if (product) nodes.push(product);
-        return oneGraph(nodes);
+        return oneGraph(nodes, { siteUrl: config.baseUrl });
     }
 
     // ── Home, about ─────────────────────────────────────────
