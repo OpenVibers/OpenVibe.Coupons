@@ -42,6 +42,14 @@ const product = (html) => nodes(html).find((n) => n['@type'] === 'Product');
         const types = doc['@graph'].map((n) => n['@type']);
         assert.ok(types.includes('BreadcrumbList') && types.includes('WebPage') && types.includes('Product'), JSON.stringify(types));
         for (const n of doc['@graph']) assert.strictEqual(n['@context'], undefined, 'the graph carries the @context once');
+        // The page names its site and OpenVibe once each (Shared 4.562.0), and the site's publisher is that Organization.
+        const orgs = doc['@graph'].filter((n) => n['@type'] === 'Organization');
+        const sites = doc['@graph'].filter((n) => n['@type'] === 'WebSite');
+        assert.strictEqual(orgs.length, 1, 'one Organization');
+        assert.strictEqual(sites.length, 1, 'one WebSite');
+        assert.strictEqual(sites[0].name, 'OpenVibe.Coupons');
+        assert.strictEqual(sites[0].url, 'https://openvibe.coupons/');
+        assert.strictEqual(sites[0].publisher['@id'], orgs[0]['@id'], "the site's publisher resolves on the page");
     });
 
     await check('the offer claims the money the page shows, as a number', async () => {

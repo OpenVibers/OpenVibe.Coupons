@@ -85,11 +85,12 @@ const { boot, check, done } = require('./helpers/boot');
         const desc = (page.match(/<meta name="description" content="([^"]*)">/) || [])[1] || '';
         assert.match(desc, /^Coupon code VEG5 for .+ at .+: (Validity unknown|Reported working|Reported not working), (expires \d{4}-\d{2}-\d{2}|no expiry stated)[^"]*\.$/, desc);
         assert.ok(desc.length <= 160, desc);
-        // One JSON-LD script for the page, every node in one @graph (the estate's convention).
+        // One JSON-LD script for the page, every node in one @graph (the estate's convention). Besides the page's own
+        // breadcrumbs and web page it names its site and OpenVibe (Shared 4.562.0: every page says what it belongs to).
         const blocks = [...page.matchAll(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/g)];
         assert.strictEqual(blocks.length, 1, 'exactly one JSON-LD script');
         const graph = JSON.parse(blocks[0][1])['@graph'];
-        assert.deepStrictEqual(graph.map((b) => b['@type']).sort(), ['BreadcrumbList', 'WebPage']);
+        assert.deepStrictEqual(graph.map((b) => b['@type']).sort(), ['BreadcrumbList', 'Organization', 'WebPage', 'WebSite']);
         const json = (await t.get(`/c/${codeId}.json`)).json();
         assert.strictEqual(json.coupon.code, 'VEG5');
         assert.strictEqual(json.indexability.indexable, true);

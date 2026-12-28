@@ -139,6 +139,9 @@ function createPublicRoutes(ctx) {
         if (!v) return nodes;
         const product = offer.productOf(v, { merchant: { name: m.name, url: publication.merchantUrl(m) }, now: store.now() });
         if (product) nodes.push(product);
+        // Every page says it is OpenVibe.Coupons, part of OpenVibe (Shared 4.562.0). The graph names both itself, so
+        // they sit in it without a @context of their own and the shell adds no second copy.
+        nodes.push(sharedSeo.jsonLd.organization(), sharedSeo.jsonLd.website({ name: 'OpenVibe.Coupons', url: `${config.baseUrl}/` }));
         return oneGraph(nodes);
     }
 
