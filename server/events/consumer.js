@@ -35,7 +35,11 @@ function createWebhookRouter(express, { config, store, importer, accountData = n
             if (type === 'sources.item.created') {
                 try {
                     const result = await importer.run({ trigger: 'event' });
-                    return result.error ? `error:${result.error}` : result.queued ? 'queued' : 'imported';
+                    // Only a run that went is 'imported'; a stopped (shutting down) or disabled importer ran nothing.
+                    if (result.error) return `error:${result.error}`;
+                    if (result.stopped) return 'stopped';
+                    if (result.disabled) return 'disabled';
+                    return result.queued ? 'queued' : 'imported';
                 } catch (err) {
                     return `error:${err.message}`;
                 }

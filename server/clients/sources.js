@@ -58,12 +58,16 @@ function createSourcesImporter({ store, config, merchants, coupons, fetchImpl = 
         retryable: db.prepare("SELECT item FROM coupon_import_holds WHERE resolved_at IS NULL AND reason = 'no_merchant' ORDER BY updated_at LIMIT 100"),
         open: db.prepare('SELECT item_id, source_key, reason, detail, attempts, created_at, updated_at FROM coupon_import_holds WHERE resolved_at IS NULL ORDER BY updated_at DESC LIMIT 200'),
         openCount: db.prepare('SELECT COUNT(*) AS n FROM coupon_import_holds WHERE resolved_at IS NULL'),
-        // What a no_merchant hold can match (merchants.resolve and byName): it changes when one is added, approved,
-        // disabled or gets a domain.
-        merchantsMark: db.prepare(`SELECT (SELECT COUNT(*) FROM coupon_merchants WHERE status IN ('active','pending')) AS n,
-                                          (SELECT MAX(updated_at) FROM coupon_merchants WHERE status IN ('active','pending')) AS at,
-                                          (SELECT COUNT(*) FROM coupon_merchant_domains) AS dn,
-                                          (SELECT MAX(id) FROM coupon_merchant_domains) AS d`),
+        // What a no_merchant hold can match (merchants.resolve and byName): every active or pending merchant by id,
+        // status and name, and every domain rule by id, owner, host, subdomain rule and path. A digest of the rows
+        // themselves, so a change shows even when a count, a newest id or a timestamp stays the same (a merchant
+        // approved in the same millisecond it was proposed, one disabled as another is added, a rule replaced).
+        merchantsMark: db.prepare(`SELECT md5(
+                                       COALESCE((SELECT string_agg(id || ':' || status || ':' || lower(name), ',' ORDER BY id)
+                                                   FROM coupon_merchants WHERE status IN ('active','pending')), '')
+                                       || '|' ||
+                                       COALESCE((SELECT string_agg(id::text || ':' || merchant_id || ':' || host || ':' || include_subdomains::text || ':' || path_prefix, ',' ORDER BY id)
+                                                   FROM coupon_merchant_domains), '')) AS mark`),
     };
     let ensured = false;   // the state row, written on the first run (not at construction: the factory stays synchronous)
     const ensureState = async () => { if (!ensured) { await q.ensure.run(STATE_KEY); ensured = true; } };
@@ -121,8 +125,6 @@ function createSourcesImporter({ store, config, merchants, coupons, fetchImpl = 
     let stopped = false;
     let retriedAt = null;      // merchantsMark when the no_merchant holds were last retried
 
-    const markOf = (r) => JSON.stringify([Number(r.n), r.at == null ? null : Number(r.at), Number(r.dn), r.d == null ? null : Number(r.d)]);
-
     /**
      * One import run. trigger 'schedule' (the timer; the default) or 'event' (a new Sources item).
      * → { outcomes: {…}, cursor } or { error }, or { queued: true } when a run is going and this one will follow it.
@@ -158,7 +160,7 @@ function createSourcesImporter({ store, config, merchants, coupons, fetchImpl = 
             });
             // A no_merchant hold can only import once a merchant it names exists: an event's run retries them only
             // when the merchants changed since the last retry (read before it, so a change during it is seen next time).
-            const mark = markOf(await q.merchantsMark.get());
+            const mark = (await q.merchantsMark.get()).mark;
             if (scheduled || mark !== retriedAt) {
                 for (const { item } of await q.retryable.all()) count(`retry:${await store.tx(async (t) => await handle(JSON.parse(item), t))}`);
                 retriedAt = mark;
