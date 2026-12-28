@@ -6,7 +6,8 @@
  * exactly-once through the inbox — is openvibe-publishing/ingest createEventConsumer. What stays here
  * is the coupons policy: which event types trigger what.
  *
- *   sources.item.created   a new Sources item was published; run the importer to pick it up
+ *   sources.item.created   a new Sources item was published; run the importer to pick it up (one run at a
+ *                          time with the timer's: while one is going, one more follows it)
  *   other sources.*        acknowledged (the cursor will catch it on the next scheduled run)
  *
  * Mounted before sign-in and body-parser (server/app.js): the route reads its own raw body for the
@@ -33,8 +34,12 @@ function createWebhookRouter(express, { config, store, importer, accountData = n
             if (accountData && ACCOUNT_TOPICS.includes(type)) return accountData.apply(event, { send: accountSend });
             if (type === 'sources.item.created') {
                 try {
-                    const result = await importer.run();
-                    return result.error ? `error:${result.error}` : 'imported';
+                    const result = await importer.run({ trigger: 'event' });
+                    // Only a run that went is 'imported'; a stopped (shutting down) or disabled importer ran nothing.
+                    if (result.error) return `error:${result.error}`;
+                    if (result.stopped) return 'stopped';
+                    if (result.disabled) return 'disabled';
+                    return result.queued ? 'queued' : 'imported';
                 } catch (err) {
                     return `error:${err.message}`;
                 }

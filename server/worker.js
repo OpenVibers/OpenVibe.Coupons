@@ -54,7 +54,7 @@ function createWorker({ config, coupons, importer, outbox, log = console }) {
                 importTimer.unref();
             }
         },
-        stop() { clearInterval(sweepTimer); clearInterval(importTimer); },
+        stop() { clearInterval(sweepTimer); clearInterval(importTimer); if (importer.stop) importer.stop(); },
     };
 }
 
