@@ -42,6 +42,9 @@ const product = (html) => nodes(html).find((n) => n['@type'] === 'Product');
         const types = doc['@graph'].map((n) => n['@type']);
         assert.ok(types.includes('BreadcrumbList') && types.includes('WebPage') && types.includes('Product'), JSON.stringify(types));
         for (const n of doc['@graph']) assert.strictEqual(n['@context'], undefined, 'the graph carries the @context once');
+        // OpenVibe and the site are named once each, inside the same graph (openvibe-shared/seo adds none of its own).
+        assert.strictEqual(types.filter((x) => x === 'Organization').length, 1, JSON.stringify(types));
+        assert.strictEqual(types.filter((x) => x === 'WebSite').length, 1, JSON.stringify(types));
     });
 
     await check('the offer claims the money the page shows, as a number', async () => {

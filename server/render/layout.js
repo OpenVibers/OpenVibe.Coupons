@@ -17,15 +17,33 @@ const layout = require('openvibe-publishing/layout');
 const frame = require('openvibe-shared/frame');
 const { foldBlock } = require('./short');
 const ovServe = require('openvibe-shared/serve');
+const sharedSeo = require('openvibe-shared/seo');
 
 /**
  * The page's JSON-LD in one script: every node in one @graph, so a page carries exactly one JSON-LD script.
  * The nodes keep their own fields; only their own @context goes, because the graph carries it once.
  */
-const oneGraph = (nodes) => {
-    const graph = nodes.filter(Boolean).map((n) => { const c = { ...n }; delete c['@context']; return c; });
+const oneGraph = (nodes, { siteUrl } = {}) => {
+    const graph = [...nodes, ...siteNodes(siteUrl)].filter(Boolean).map((n) => { const c = { ...n }; delete c['@context']; return c; });
     return [{ '@context': 'https://schema.org', '@graph': graph }];
 };
+
+/**
+ * Every page names OpenVibe's Organization and the site it belongs to (openvibe-shared/seo, the owner 12-27). Shared adds
+ * them to a page that names neither, but into an existing @graph with their own @context; a graph that already names
+ * both is left as it is, so the graph names them here, from the same builders and the same public directory entry.
+ */
+function siteNodes(siteUrl) {
+    if (!siteUrl) return [];
+    let origin = '';
+    try { origin = new URL(siteUrl).origin; } catch { return []; }
+    let site = null;
+    try {
+        const dir = JSON.parse(fs.readFileSync(path.join(path.dirname(require.resolve('openvibe-shared/seo')), 'crawl-sites.json'), 'utf8'));
+        site = (dir.sites || []).find((s) => { try { return new URL(s.url).origin === origin; } catch { return false; } }) || null;
+    } catch { site = null; }
+    return [sharedSeo.jsonLd.organization(), ...(site ? [sharedSeo.jsonLd.website({ name: SITE_NAME, url: `${origin}/`, description: site.description })] : [])];
+}
 
 const NETWORK_URL = 'https://openvibe.network';
 const SITE_NAME = 'OpenVibe.Coupons';
