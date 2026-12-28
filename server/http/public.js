@@ -484,20 +484,28 @@ function createPublicRoutes(ctx) {
             }
             return notFound(req, res);
         }
-        const audience = await ctx.sharing.audienceOf(id).catch(() => null);
+        // No row is Only me; a lookup that failed is not known (null), never read as Only me.
+        const audience = await ctx.sharing.audienceOf(id).then((a) => a || 'private', () => null);
         send(req, res, 200, {
             title: 'Watched shops', decision: pageDecision('/watching', { indexable: false }), head: SHARE_HEAD,
-            body: pages.watching({ merchants: await watches.list(id), mine: me, audience: audience || 'private', shareId: id, csrf: me ? csrf(req) : null }),
+            body: pages.watching({ merchants: await watches.list(id), mine: me, audience, shareId: id, csrf: me ? csrf(req) : null }),
         });
     });
 
     /** The person's share row, made at their default the first time they open their list. */
+    // It answers null when the row cannot be read: who can open the list is then not known, never "Only me".
     async function ensureShare(subject) {
-        const row = await ctx.sharing.shareOf(subject).catch(() => null);
+        let row;
+        try { row = await ctx.sharing.shareOf(subject); } catch { return null; }
         if (row) return row.audience;
         const audience = await ctx.sharing.defaultOf(subject).catch(() => 'private');
-        await ctx.sharing.register(subject, subject, audience).catch(() => {});
-        return audience;
+        try {
+            await ctx.sharing.register(subject, subject, audience);
+            return audience;
+        } catch {
+            // Another request made the row first (at another audience), or the write failed: the row says, if any.
+            try { const again = await ctx.sharing.shareOf(subject); return again ? again.audience : 'private'; } catch { return null; }
+        }
     }
 
     // ── Staff ───────────────────────────────────────────────
