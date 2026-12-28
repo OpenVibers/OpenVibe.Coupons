@@ -139,6 +139,9 @@ function createPublicRoutes(ctx) {
         if (!v) return nodes;
         const product = offer.productOf(v, { merchant: { name: m.name, url: publication.merchantUrl(m) }, now: store.now() });
         if (product) nodes.push(product);
+        // The page names its site and OpenVibe in the same graph (openvibe-shared 4.562's rule for every page); when it
+        // left them to Shared, they joined the graph each with its own @context.
+        nodes.push(sharedSeo.jsonLd.organization(), sharedSeo.jsonLd.website({ name: 'OpenVibe.Coupons', url: `${config.baseUrl}/` }));
         return oneGraph(nodes);
     }
 
