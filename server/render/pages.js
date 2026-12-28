@@ -505,12 +505,13 @@ function companion() {
 const AUDIENCE_WORD = { public: 'Everyone', link: 'Anyone with the link', people: 'Specific people', private: 'Only me' };
 
 function watching({ merchants, mine = true, audience = 'private', shareId = null, csrf = null }) {
-    const who = AUDIENCE_WORD[audience] || 'Only me';
+    const who = Object.hasOwn(AUDIENCE_WORD, audience) ? AUDIENCE_WORD[audience] : AUDIENCE_WORD.private;
+    const audienceLine = who === AUDIENCE_WORD.private ? 'Private to you.' : `${who} can see this list.`;
     const defaultOptions = ['private', 'people', 'link']
         .map((a) => h`<option value="${a}"${a === audience ? raw(' selected') : ''}>${AUDIENCE_WORD[a]}</option>`);
     return h`<h1>${mine ? 'Shops you watch' : 'Watched shops'}</h1>
 <p class="meta"><span class="badge">${who}</span>${mine
-        ? ' · Private to you. When a new code for one of these shops is listed, you get a notification in your OpenVibe inbox (unless you muted service notifications there).'
+        ? ` · ${audienceLine} When a new code for one of these shops is listed, you get a notification in your OpenVibe inbox (unless you muted service notifications there).`
         : ' · you are reading a shared list · When a new code for one of these shops is listed, the list\'s owner gets a notification in their OpenVibe inbox (unless they muted service notifications there).'}</p>
 ${mine && shareId ? h`<section class="card" aria-labelledby="cp-watch-aud"><h2 id="cp-watch-aud">Who can open your list</h2>
 <form method="post" action="/watching/defaults" class="inline-form">${csrf ? hidden(csrf) : ''}
