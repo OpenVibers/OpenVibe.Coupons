@@ -56,6 +56,7 @@ const { createPublicRoutes } = require('../server/http/public');
             assert.ok(mine.text.includes('data-ov-share-sheet') && mine.text.includes('data-kind="watchlist"'));
             assert.ok(mine.text.includes('ov-share.js'));
             assert.ok(mine.text.includes('Acme Outdoors'));
+            assert.ok(mine.text.includes('Private to you.'), 'an Only me list says it is private');
             const other = await t.get(`/watching/${kim.subject}`, { as: bo });
             assert.strictEqual(other.status, 404);
             assert.ok(!other.text.includes('Acme Outdoors'), 'the list is never shown to somebody else');
@@ -71,6 +72,46 @@ const { createPublicRoutes } = require('../server/http/public');
             assert.ok(guest.text.includes('Anyone with the link'));
             assert.ok(!guest.text.includes('data-ov-share-sheet'), 'a reader gets no Share sheet');
             assert.ok(!guest.text.includes('action="/watching/defaults"'), 'a reader changes nothing');
+            const own = await t.get('/watching', { as: kim });
+            assert.ok(own.text.includes('Anyone with the link can open this list.'), 'the owner reads who can open it');
+            assert.ok(!own.text.includes('Private to you'), 'a link list never says it is private');
+        });
+
+        await check('a share lookup that fails never tells the owner the list is private', async () => {
+            const lee = t.network.addUser('lee');
+            await t.get(`/m/${acme.slug}/watch`, { as: lee, form: { csrf: t.csrf(lee), action: 'watch' } });
+            assert.strictEqual((await t.get('/watching', { as: lee })).status, 200);
+            assert.strictEqual((await setShare(lee.subject, { audience: 'link' }, lee)).status, 200);
+            const { shareOf, audienceOf } = t.ctx.sharing;
+            t.ctx.sharing.shareOf = async () => { throw new Error('the database is away'); };
+            t.ctx.sharing.audienceOf = async () => { throw new Error('the database is away'); };
+            try {
+                for (const path of ['/watching', `/watching/${lee.subject}`]) {
+                    const own = await t.get(path, { as: lee });
+                    assert.strictEqual(own.status, 200, own.text);
+                    assert.ok(!own.text.includes('Private to you'), `${path}: a failed lookup is not "private"`);
+                    assert.ok(!own.text.includes('<span class="badge">Only me</span>'), `${path}: nor "Only me"`);
+                    assert.ok(own.text.includes('Who can open this list could not be checked just now.'), `${path}: it says it could not tell`);
+                }
+                const guest = await t.get(`/watching/${lee.subject}`);
+                assert.strictEqual(guest.status, 200, guest.text);
+                assert.ok(!guest.text.includes('<span class="badge">Only me</span>'), 'a reader is not told a list they read is Only me');
+            } finally {
+                Object.assign(t.ctx.sharing, { shareOf, audienceOf });
+            }
+            assert.deepStrictEqual(await audienceRow(lee.subject), { audience: 'link' }, 'the row is untouched');
+            assert.ok((await t.get('/watching', { as: lee })).text.includes('Anyone with the link can open this list.'));
+
+            // The row appears between the read and the register (another request made it): the row says, not the default.
+            let reads = 0;
+            t.ctx.sharing.shareOf = async (id) => (reads++ === 0 ? null : await shareOf(id));
+            try {
+                const raced = await t.get('/watching', { as: lee });
+                assert.strictEqual(raced.status, 200, raced.text);
+                assert.ok(raced.text.includes('Anyone with the link can open this list.') && !raced.text.includes('Private to you'), 'a register that lost the race reads the row');
+            } finally {
+                t.ctx.sharing.shareOf = shareOf;
+            }
         });
 
         await check('Specific people: a viewer reads, a stranger gets the gate', async () => {
@@ -79,6 +120,9 @@ const { createPublicRoutes } = require('../server/http/public');
             const viewer = await t.get(`/watching/${kim.subject}`, { as: bo });
             assert.strictEqual(viewer.status, 200, viewer.text);
             assert.ok(viewer.text.includes('Specific people'));
+            const own = await t.get('/watching', { as: kim });
+            assert.ok(own.text.includes('Specific people can open this list.'), 'the owner reads who can open it');
+            assert.ok(!own.text.includes('Private to you'), 'a Specific people list never says it is private');
             const stranger = t.network.addUser('di');
             const gate = await t.get(`/watching/${kim.subject}`, { as: stranger });
             assert.strictEqual(gate.status, 404);
@@ -93,6 +137,7 @@ const { createPublicRoutes } = require('../server/http/public');
             assert.deepStrictEqual(await audienceRow(kim.subject), { audience: 'link' });
             const own = await t.get('/watching', { as: kim });
             assert.ok(own.text.includes('Who can open your list'), 'the default is on the product page');
+            assert.ok(own.text.includes('Anyone with the link can open this list.') && !own.text.includes('Private to you'), 'the Save moves the line too');
         });
 
         await check('a list is never on a gathered page: not the sitemap, not llms.txt', async () => {

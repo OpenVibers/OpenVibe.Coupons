@@ -504,14 +504,18 @@ function companion() {
 
 const AUDIENCE_WORD = { public: 'Everyone', link: 'Anyone with the link', people: 'Specific people', private: 'Only me' };
 
+/** audience null: the share row could not be read, so the page says it cannot tell rather than "Only me". */
 function watching({ merchants, mine = true, audience = 'private', shareId = null, csrf = null }) {
-    const who = AUDIENCE_WORD[audience] || 'Only me';
+    const who = AUDIENCE_WORD[audience] || null;
     const defaultOptions = ['private', 'people', 'link']
         .map((a) => h`<option value="${a}"${a === audience ? raw(' selected') : ''}>${AUDIENCE_WORD[a]}</option>`);
+    // Who can open it, in the badge's own words: "Private to you." only while the list is Only me.
+    const opens = !who ? 'Who can open this list could not be checked just now.'
+        : audience === 'private' ? 'Private to you.' : `${who} can open this list.`;
     return h`<h1>${mine ? 'Shops you watch' : 'Watched shops'}</h1>
-<p class="meta"><span class="badge">${who}</span>${mine
-        ? ' · Private to you. When a new code for one of these shops is listed, you get a notification in your OpenVibe inbox (unless you muted service notifications there).'
-        : ' · you are reading a shared list · When a new code for one of these shops is listed, the list\'s owner gets a notification in their OpenVibe inbox (unless they muted service notifications there).'}</p>
+<p class="meta">${who ? h`<span class="badge">${who}</span> · ` : ''}${mine
+        ? `${opens} When a new code for one of these shops is listed, you get a notification in your OpenVibe inbox (unless you muted service notifications there).`
+        : 'you are reading a shared list · When a new code for one of these shops is listed, the list\'s owner gets a notification in their OpenVibe inbox (unless they muted service notifications there).'}</p>
 ${mine && shareId ? h`<section class="card" aria-labelledby="cp-watch-aud"><h2 id="cp-watch-aud">Who can open your list</h2>
 <form method="post" action="/watching/defaults" class="inline-form">${csrf ? hidden(csrf) : ''}
 <label>New list audience <select name="audience">${defaultOptions}</select></label><button type="submit">Save</button></form>

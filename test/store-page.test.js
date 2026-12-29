@@ -84,13 +84,29 @@ function tickingClock(start = Date.parse('2026-09-22T12:00:00Z')) {
         assert.match(html, /everyplate\.com/);
         assert.match(html, /6 codes · 43 reports this week/, 'the counts of the shop');
 
-        // The report buttons, and the report forms post to the report route.
-        assert.match(html, /It worked/);
-        assert.match(html, /It didn't work/);
-        assert.ok(html.indexOf('<form method="post" action="/c/' + best + '/report"') > 0, 'the report forms post to the report route');
+        // Signed in, the report buttons are there, on the best code and on each other code, and post to the report route.
+        const signedIn = (await t.get('/m/' + shop.slug, { as: alice })).text;
+        assert.match(signedIn, /It worked/);
+        assert.match(signedIn, /It didn't work/);
+        assert.ok(signedIn.indexOf('<form method="post" action="/c/' + best + '/report"') > 0, 'the best code reports to the report route');
+        assert.ok(signedIn.indexOf('<form method="post" action="/c/' + runnerUp + '/report"') > 0, 'another code reports to the report route');
 
         // Nothing on the page is called verified.
         assert.doesNotMatch(html, /verified/i, 'the page never says verified');
+    });
+
+    await check('signed out, the shop page offers sign-in to report, and sign-in comes back to the shop page', async () => {
+        const shop = await t.merchant({ name: 'Signin Shop', host: 'signin-shop.com' });
+        const first = await submitCode(t, alice, shop.slug, 'FIRST10', '10% off');
+        const second = await submitCode(t, alice, shop.slug, 'SECOND5', '5% off');
+        await report(t, first, 'worked', 1);
+        const html = (await t.get('/m/' + shop.slug)).text;
+        assert.ok(!html.includes('/c/' + first + '/report') && !html.includes('/c/' + second + '/report'), 'no report form for somebody not signed in');
+        assert.doesNotMatch(html, /It didn't work/);
+        const next = '/auth/login?next=' + encodeURIComponent('/m/' + shop.slug);
+        const links = html.split('<a href="' + next + '">Sign in</a> to report whether it worked.').length - 1;
+        assert.strictEqual(links, 2, 'the best code and the other code each offer sign-in, back to the shop page');
+        assert.strictEqual((await t.get('/m/' + shop.slug, { as: alice })).status, 200, 'the page sign-in returns to answers');
     });
 
     await check('the last report is dated, and a code nobody reported on lately says so and sorts last', async () => {

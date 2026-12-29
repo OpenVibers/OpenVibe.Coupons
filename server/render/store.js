@@ -193,15 +193,19 @@ function copyButton(id, { small = false, kind = '' } = {}) {
     return kit.button({ type: 'button', label: 'Copy', icon: 'copy', small, kind, attrs: { 'data-ovk-copy': `#${id}`, hidden: true } });
 }
 
-/** The two report buttons: plain forms to the report route, so they work without JavaScript. */
-function reportForms(v, { csrf, back }) {
+/**
+ * The two report buttons: plain forms to the report route, so they work without JavaScript. Somebody not signed in
+ * gets the code page's sign-in link instead, which brings them back to this page to report.
+ */
+function reportForms(v, { viewer, csrf, back }) {
+    if (!viewer || viewer.kind !== 'user') return raw(`<p class="cpn-meta"><a href="/auth/login?next=${esc(encodeURIComponent(back))}">Sign in</a> to report whether it worked.</p>`);
     const token = csrf ? `<input type="hidden" name="csrf" value="${esc(csrf)}">` : '';
     const one = (outcome, label) => `<form method="post" action="/c/${v.id}/report" class="ovk-inline cpn-vote-form">${token}<input type="hidden" name="outcome" value="${outcome}"><input type="hidden" name="back" value="${esc(back)}"><button type="submit" class="cpn-vote">${label}</button></form>`;
     return raw(one('worked', 'It worked') + one('failed', 'It didn\'t work'));
 }
 
 /** The best code, first on the page: the code in a dashed box, its rate, when it was last reported and its expiry. */
-function bestCard(v, { now, windowDays, csrf, back, shop = '' }) {
+function bestCard(v, { now, windowDays, viewer, csrf, back, shop = '' }) {
     const lr = lastReport(v, now, windowDays);
     const lw = lastWorked(v, now);
     const ex = expiryOf(v);
@@ -223,12 +227,12 @@ ${lr.ever ? h`<p class="cpn-meta">${lr.iso ? h`<time datetime="${lr.iso}">${lr.t
 ${limits.length ? h`<p class="cpn-meta cpn-limits">${limits.join(' · ')}</p>` : h`<p class="cpn-meta cpn-limits">No restrictions stated. That does not mean there are none.</p>`}
 ${termsHtml(v) ? h`<p class="cpn-meta cpn-terms">${k(termsHtml(v))}</p>` : ''}
 <p class="cpn-meta cpn-source">${k(sourceHtml(v))}</p>
-<div class="cpn-votes">${reportForms(v, { csrf, back })}${remind ? k(remind) : ''}</div>
+<div class="cpn-votes">${reportForms(v, { viewer, csrf, back })}${remind ? k(remind) : ''}</div>
 </section>`;
 }
 
 /** One code as a compact row: the code, the same facts and the same buttons. */
-function codeRow(v, { now, windowDays, csrf, back, shop = '' }) {
+function codeRow(v, { now, windowDays, viewer, csrf, back, shop = '' }) {
     const lr = lastReport(v, now, windowDays);
     const ex = expiryOf(v);
     // No report yet: the status already says so, so it is not said twice.
@@ -247,7 +251,7 @@ function codeRow(v, { now, windowDays, csrf, back, shop = '' }) {
         // The views stand where the kit's row puts its time (the top line's meta), so the long facts line keeps its length.
         badge: ref ? `<span class="ovk-row-meta" data-ov-view-count></span>` : '',
         subHtml: `<span class="cpn-row-facts">${esc(facts.join(' · '))}</span>${limits.length ? `<span class="cpn-row-limits">${esc(limits.join(' · '))}</span>` : ''}${terms ? `<span class="cpn-row-terms">${terms}</span>` : ''}<span class="cpn-row-source">${sourceHtml(v)}</span>`,
-        trail: `${copyButton(codeId, { small: true, kind: 'quiet' })}${remind}${reportForms(v, { csrf, back })}`,
+        trail: `${copyButton(codeId, { small: true, kind: 'quiet' })}${remind}${reportForms(v, { viewer, csrf, back })}`,
     });
 }
 
@@ -321,7 +325,7 @@ function storePage({ m, domains, hints, codes, deals, ended, reportsThisWeek, pr
     ] });
 
     const watchForm = signedIn
-        ? String(h`<form method="post" action="${base}/watch" class="ovk-inline">${hidden(csrf)}<input type="hidden" name="action" value="${watching ? 'unwatch' : 'watch'}">${k(kit.iconButton({ icon: 'bell', label: watching ? `Stop watching ${m.name} (while you watch, new codes reach your OpenVibe notifications)` : `Watch ${m.name} (private to you; new codes reach your OpenVibe notifications)`, kind: watching ? 'on' : '' }))}</form>`)
+        ? String(h`<form method="post" action="${base}/watch" class="ovk-inline">${hidden(csrf)}<input type="hidden" name="action" value="${watching ? 'unwatch' : 'watch'}">${k(kit.iconButton({ icon: 'bell', label: watching ? `Stop watching ${m.name} (while you watch, new codes reach your OpenVibe notifications)` : `Watch ${m.name} (new codes reach your OpenVibe notifications)`, kind: watching ? 'on' : '' }))}</form>`)
         : '';
     const head = kit.head({
         titleHtml: `<span class="cpn-shop-title">${k(kit.mark({ name: m.name, square: true }))}<span class="cpn-shop-name">${esc(m.name)}</span></span>`,
@@ -349,7 +353,7 @@ function storePage({ m, domains, hints, codes, deals, ended, reportsThisWeek, pr
         // of its own keeps the home page inside its CSS budget (test/perf-budget.test.js).
         const pageHref = (n) => `${base}?tab=deals${n > 1 ? `&page=${n}` : ''}`;
         const next = Math.min(DEALS_PAGE, nDeals - from - items.length);
-        body = h`${!nCodes && best && page === 1 ? bestCard(best, { now, windowDays, csrf, back, shop: m.name }) : ''}
+        body = h`${!nCodes && best && page === 1 ? bestCard(best, { now, windowDays, viewer, csrf, back, shop: m.name }) : ''}
 <p class="ovk-note cpn-lede">Codes that take money off one product, as the source posted them.</p>
 ${items.length ? h`${items.map((v) => couponCard(v, { viewer, csrf, back, link: true, shopUrl: m.homepage_url, now, shop: m.name }))}
 ${nDeals > DEALS_PAGE ? h`<nav class="cpn-report cpn-more cpn-pages" aria-label="Product deal pages"><span>${String(from + 1)}–${String(from + items.length)} of ${String(nDeals)}</span>
@@ -366,8 +370,8 @@ ${nDeals ? h`<p class="ovk-note">${String(nDeals)} product deal${nDeals === 1 ? 
 </section>
 ${ended.length ? k(kit.fold({ title: 'Expired', meta: String(ended.length), body: String(kit.list(ended.map(endedRow))) })) : ''}`;
     } else {
-        body = h`${best ? bestCard(best, { now, windowDays, csrf, back, shop: m.name }) : ''}
-${others.length ? k(`<div class="cpn-list">${kit.list(others.map((v) => codeRow(v, { now, windowDays, csrf, back, shop: m.name })), { title: 'Other codes' })}</div>`) : ''}
+        body = h`${best ? bestCard(best, { now, windowDays, viewer, csrf, back, shop: m.name }) : ''}
+${others.length ? k(`<div class="cpn-list">${kit.list(others.map((v) => codeRow(v, { now, windowDays, viewer, csrf, back, shop: m.name })), { title: 'Other codes' })}</div>`) : ''}
 ${merchantTrend(success, m.name)}
 <p class="cpn-submit">${k(kit.button({ href: `/submit?merchant=${encodeURIComponent(m.slug)}`, label: `Submit a code for ${m.name}`, icon: 'plus', kind: 'quiet', small: true }))}</p>
 ${ended.length ? k(kit.fold({ title: 'Expired', meta: String(ended.length), body: String(kit.list(ended.map(endedRow))) })) : ''}`;
