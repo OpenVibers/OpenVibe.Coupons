@@ -105,6 +105,39 @@ const DAY = 24 * 60 * 60 * 1000;
         assert.strictEqual(b.total, 3);
     });
 
+    await check('long-credited-terms: the DealNews credit stays on the card however long the terms; an unattributed code gets none', async () => {
+        const EU = ['AT', 'BE', 'BG', 'HR', 'CY', 'CZ', 'DK', 'EE', 'FI', 'FR', 'DE', 'GR', 'HU', 'IE', 'IT', 'LV', 'LT', 'LU', 'MT', 'NL',
+            'PL', 'PT', 'RO', 'SK', 'SI', 'ES', 'SE'];
+        const MORE = ['NO', 'IS', 'LI', 'CH', 'GB', 'AL', 'BA', 'ME', 'MK', 'RS', 'TR', 'UA', 'MD', 'GE', 'AM'];
+        const credited = async (body) => {
+            const c = await add(body);
+            await t.ctx.store.db.prepare(`INSERT INTO coupon_sources (coupon_id, kind, source_key, created_at) VALUES (?, 'source', 'dealnews-coupon-codes', ?)`).run(c.id, t.clock.now());
+            return c;
+        };
+        const eu = await credited({ host: 'acme-outdoor.com', code: 'DNEU30', title: 'Thirty off in the EU', restrictions: { regions: EU } });
+        const wide = await credited({ host: 'acme-outdoor.com', code: 'DNWIDE', title: 'Off almost everywhere',
+            restrictions: { regions: [...EU, ...MORE], categories: ['Tents', 'Boots', 'Jackets', 'Packs', 'Stoves', 'Lamps', 'Ropes', 'Maps', 'Socks', 'Hats'],
+                min_spend: { amount: '50', currency: 'USD' }, other: 'Not with any other offer. '.repeat(11).trim() } });
+        const us = await credited({ host: 'acme-outdoor.com', code: 'DNUS', title: 'US only', restrictions: { regions: 'US' } });
+        const plain = await add({ host: 'acme-outdoor.com', code: 'PLAIN27', title: 'No source to credit', restrictions: { regions: EU } });
+        const b = (await feed()).json();
+        const by = new Map(b.items.map((i) => [i.id, i]));
+        // What a person sees: the list's item as Network reads it (500), stores it (300) and puts it on its card (280).
+        const card = (it) => normaliseItem(it, { origin: 'https://openvibe.coupons' }).text.slice(0, 300).slice(0, 280);
+        for (const c of [eu, wide, us]) {
+            const it = by.get(c.id);
+            assert.ok(it.text.length <= 280, `${c.code}: ${it.text.length} characters`);
+            assert.match(card(it), /Code via DealNews\./, `${c.code}: ${it.text}`);
+        }
+        assert.strictEqual(by.get(eu.id).text, 'Validity unknown. Expiry unknown. Code via DealNews. 27 regions, listed on its page.');
+        assert.strictEqual(by.get(us.id).text, 'Validity unknown. Expiry unknown. Code via DealNews. Region: US.');
+        assert.match(by.get(wide.id).text, /^Validity unknown\. Expiry unknown\. Code via DealNews\. .* More terms on its page\.$/);
+        assert.strictEqual(by.get(plain.id).text, 'Validity unknown. Expiry unknown. 27 regions, listed on its page.');
+        assert.strictEqual(by.get(boots.id).text, 'Validity unknown. Expires 2026-12-31. Minimum spend $50.00. New customers only. Region: US.');
+        assert.strictEqual(by.get(dealnews.id).text, 'Validity unknown. Expiry unknown. Code via DealNews.');
+        assert.strictEqual(by.get(tents.id).text, 'Validity unknown. Expiry unknown.');
+    });
+
     await t.close();
     done();
 })();
