@@ -8,6 +8,8 @@
  * extension origins; rate-limited per IP when anonymous, per install with a cpx_ token):
  *   GET  /merchants/resolve?host=        coupons.merchant.resolve  | scope coupons.lookup
  *   GET  /merchants/:id/coupons          coupons.coupon.lookup     | scope coupons.lookup  (?offset=, ?limit= up to 200)
+ * The one OpenVibe feed's list (openvibe-shared/feed-source: anonymous, no identity read, CORS *, ETag):
+ *   GET  /feed/public                    the newest active codes as feed.item@1 (?limit=1..100; server/feed-source.js)
  * Also public (no CORS):
  *   GET  /merchants/:id                  coupons.coupon.lookup     | scope coupons.lookup
  *   GET  /coupons/:id                    coupons.coupon.lookup     | scope coupons.lookup
@@ -37,6 +39,8 @@ const { hosts } = require('openvibe-publishing/ingest');
 const cache = require('openvibe-shared/cache-policy');
 const { fromExtension } = require('../domain/source-policy');
 const { pageQuery, nextPage } = require('./paging');
+const { createFeedSource, FEED_PATH } = require('openvibe-shared/feed-source');
+const { createFeedList } = require('../feed-source');
 
 const MOZ_EXTENSION_RE = /^moz-extension:\/\/[0-9a-f-]{36}$/;
 
@@ -139,6 +143,12 @@ function createApi(ctx) {
         if (v.kind === 'anonymous') throw new ApiError(401, 'auth.required', 'authentication required');
         throw new ApiError(403, 'auth.staff_required', 'staff only');
     }
+
+    // Before the caller is resolved: the feed's list is the same for everyone and reads no Authorization or cookie.
+    router.get(FEED_PATH.replace(/^\/api\/v1/, ''), createFeedSource({
+        site: 'coupons', siteName: 'Coupons', origin: config.baseUrl,
+        list: createFeedList({ coupons, merchants, origin: config.baseUrl }),
+    }));
 
     router.use(viewers.api());
 
